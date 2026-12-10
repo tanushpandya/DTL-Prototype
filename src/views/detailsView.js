@@ -171,7 +171,7 @@ export async function renderDetailsView(container, facilityId) {
 
                 <div id="review-form-feedback"></div>
 
-                <form id="submit-review-form" novalidate style="padding-bottom: 18px; border-bottom: 1px solid var(--color-border); margin-bottom: 18px;">
+                <form id="submit-review-form" novalidate style="padding-bottom: 14px; border-bottom: 1px solid var(--color-border); margin-bottom: 14px;">
                   <h3 style="font-size:0.96rem; margin-bottom:10px;">Rate This Facility</h3>
                   <div class="form-grid form-grid-2">
                     <div class="form-group is-full">
@@ -251,7 +251,7 @@ export async function renderDetailsView(container, facilityId) {
             </div>
 
             <aside>
-              <div class="card">
+              <div class="card-subtle">
                 <h2 class="card-title">Reliability Indicator</h2>
                 <div class="alert-banner alert-${reliability.tone === 'success' ? 'success' : reliability.tone === 'error' ? 'error' : 'warning'}" style="margin-bottom:12px;">
                   <div>

@@ -13,13 +13,13 @@ export async function renderReportView(container, params = {}) {
 
   container.innerHTML = `
     <section class="page-section">
-      <div class="container" style="max-width: 720px;">
+      <div class="container">
         <div class="page-header-bar">
           <div>
             <h1>Report an Issue</h1>
             <p class="page-intro">Let us know about locked gates, water shortages, or cleanliness issues so listings stay reliable for everyone.</p>
           </div>
-          <a href="#home" class="btn btn-secondary">${Icons.arrowLeft(15)} Back to Finder</a>
+          <a href="#home" class="btn btn-secondary btn-sm">${Icons.arrowLeft(15)} Back to Finder</a>
         </div>
 
         ${
@@ -33,35 +33,47 @@ export async function renderReportView(container, params = {}) {
 
         <div id="report-feedback-area"></div>
 
-        <div class="card">
-          <div id="report-form-loader" class="field-hint">Loading facilities...</div>
-          <form id="report-issue-form" novalidate hidden>
-            <div class="form-grid">
-              <div class="form-group">
-                <label for="rep-facility" class="form-label">Facility <span class="required-mark">*</span></label>
-                <select id="rep-facility" class="form-control" required></select>
-                <span class="field-error" id="err-rep-facility"></span>
-              </div>
+        <div class="split-page-grid">
+          <div class="card">
+            <h2 class="card-title">Issue Details</h2>
+            <div id="report-form-loader" class="field-hint">Loading facilities...</div>
+            <form id="report-issue-form" novalidate hidden>
+              <div class="form-grid">
+                <div class="form-group">
+                  <label for="rep-facility" class="form-label">Facility <span class="required-mark">*</span></label>
+                  <select id="rep-facility" class="form-control" required></select>
+                  <span class="field-error" id="err-rep-facility"></span>
+                </div>
 
-              <div class="form-group">
-                <label for="rep-category" class="form-label">Issue Category <span class="required-mark">*</span></label>
-                <select id="rep-category" class="form-control" required>
-                  <option value="">-- Select issue --</option>
-                  ${REPORT_CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
-                </select>
-                <span class="field-error" id="err-rep-category"></span>
-              </div>
+                <div class="form-group">
+                  <label for="rep-category" class="form-label">Issue Category <span class="required-mark">*</span></label>
+                  <select id="rep-category" class="form-control" required>
+                    <option value="">-- Select issue --</option>
+                    ${REPORT_CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+                  </select>
+                  <span class="field-error" id="err-rep-category"></span>
+                </div>
 
-              <div class="form-group">
-                <label for="rep-desc" class="form-label">Details (optional)</label>
-                <textarea id="rep-desc" class="form-control" maxlength="500" placeholder="Example: Tap had no water around 1 PM."></textarea>
-              </div>
+                <div class="form-group">
+                  <label for="rep-desc" class="form-label">Details (optional)</label>
+                  <textarea id="rep-desc" class="form-control" maxlength="500" placeholder="Example: Tap had no water around 1 PM."></textarea>
+                </div>
 
-              <div>
-                <button type="submit" class="btn btn-primary" id="rep-submit-btn">Submit Report</button>
+                <div>
+                  <button type="submit" class="btn btn-primary" id="rep-submit-btn">Submit Report</button>
+                </div>
               </div>
+            </form>
+          </div>
+
+          <aside class="card-subtle">
+            <h2 class="card-title">What happens next?</h2>
+            <div style="display:flex; flex-direction:column; gap:10px; font-size:0.86rem; color:var(--color-text-muted);">
+              <div><strong style="color:var(--color-text);">1. Queued for review:</strong> Reports are logged immediately with a reference number.</div>
+              <div><strong style="color:var(--color-text);">2. Listing updated:</strong> Moderators review the report and update water, cleanliness, or closure status.</div>
+              <div><strong style="color:var(--color-text);">3. Helps others choose:</strong> Other outdoor workers avoid walking to locked or waterless toilets.</div>
             </div>
-          </form>
+          </aside>
         </div>
       </div>
     </section>

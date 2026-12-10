@@ -359,12 +359,14 @@ export async function renderWorkerView(container, scrollToFinder = false) {
 
   container.innerHTML = `
     <section class="hero-section">
-      <div class="container hero-inner">
-        <div class="hero-eyebrow">${Icons.shieldCheck(14)} Bengaluru Public &amp; Partner Toilet Directory</div>
-        <h1 class="hero-title">A clean toilet, when you need one.</h1>
-        <p class="hero-subtitle">
-          Explore nearby facilities, check running water and cleanliness updates, and read community reviews before stepping away from work.
-        </p>
+      <div class="container hero-layout">
+        <div>
+          <div class="hero-eyebrow">${Icons.shieldCheck(13)} Bengaluru Public &amp; Partner Directory</div>
+          <h1 class="hero-title">A clean toilet, when you need one.</h1>
+          <p class="hero-subtitle">
+            Check opening status, running water, and community reviews before stepping away from work.
+          </p>
+        </div>
 
         <div class="search-box">
           <form id="worker-search-form" class="search-row" role="search">
@@ -375,7 +377,7 @@ export async function renderWorkerView(container, scrollToFinder = false) {
                 id="worker-search-input"
                 type="search"
                 class="search-input"
-                placeholder="Search area (e.g. Jayanagar, BTM Layout, Koramangala)..."
+                placeholder="Search area (e.g. Jayanagar, Koramangala)..."
                 value="${esc(state.searchQuery)}"
               >
             </div>
@@ -384,13 +386,13 @@ export async function renderWorkerView(container, scrollToFinder = false) {
           </form>
 
           <div class="quick-areas" aria-label="Popular Bengaluru areas">
-            <span class="quick-areas-label">Popular areas:</span>
+            <span class="quick-areas-label">Areas:</span>
             ${BENGALURU_AREAS.map(a => {
               const active = state.searchQuery.trim().toLowerCase() === a.name.toLowerCase();
               return `<button type="button" class="area-chip ${active ? 'is-selected' : ''}" data-area-chip="${esc(a.name)}">${esc(a.name)}</button>`;
             }).join('')}
           </div>
-          ${state.geoNote ? `<p class="field-hint" style="margin: 8px 0 0;">${esc(state.geoNote)}</p>` : ''}
+          ${state.geoNote ? `<p class="field-hint" style="margin: 6px 0 0;">${esc(state.geoNote)}</p>` : ''}
         </div>
       </div>
     </section>
@@ -485,18 +487,24 @@ export async function renderWorkerView(container, scrollToFinder = false) {
           </div>
           <div class="compact-steps">
             <div class="compact-step">
-              <span class="compact-step-num">1</span>
-              <strong>Search your area</strong>
+              <div class="compact-step-head">
+                <span class="compact-step-num">1</span>
+                <strong>Search your area</strong>
+              </div>
               Filter nearby facilities by open status, running water, cleanliness, women's access, and step-free entry.
             </div>
             <div class="compact-step">
-              <span class="compact-step-num">2</span>
-              <strong>Check verification &amp; ratings</strong>
+              <div class="compact-step-head">
+                <span class="compact-step-num">2</span>
+                <strong>Check verification &amp; ratings</strong>
+              </div>
               See when a facility was last checked alongside real ratings and feedback from fellow workers.
             </div>
             <div class="compact-step">
-              <span class="compact-step-num">3</span>
-              <strong>Rate or report issues</strong>
+              <div class="compact-step-head">
+                <span class="compact-step-num">3</span>
+                <strong>Rate or report issues</strong>
+              </div>
               Leave a 1–5 star review or report water shortages and locked doors to keep listings accurate.
             </div>
           </div>

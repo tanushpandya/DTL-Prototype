@@ -12,7 +12,7 @@ export function renderPartnerView(container) {
 
   container.innerHTML = `
     <section class="page-section">
-      <div class="container" style="max-width: 780px;">
+      <div class="container">
         <div class="page-header-bar">
           <div>
             <h1>Make your facility part of a more accessible city.</h1>
@@ -20,20 +20,14 @@ export function renderPartnerView(container) {
               Bengaluru petrol pumps, restaurants, and commercial complexes can welcome outdoor workers with clear opening hours and access terms.
             </p>
           </div>
-          <a href="#home" class="btn btn-secondary">${Icons.arrowLeft(15)} Back to Finder</a>
-        </div>
-
-        <div class="alert-banner alert-info">
-          ${Icons.building(17)}
-          <div>
-            <strong>Approval Workflow:</strong> New submissions start as <strong>Pending</strong>. An administrator must review and <strong>Approve</strong> an application before it is published as a <strong>Verified</strong> facility. Statuses: <em>Pending</em> &bull; <em>Approved</em> &bull; <em>Rejected</em>.
-          </div>
+          <a href="#home" class="btn btn-secondary btn-sm">${Icons.arrowLeft(15)} Back to Finder</a>
         </div>
 
         <div id="partner-feedback-area"></div>
 
-        <div class="card">
-          <h2 class="card-title">Submit Partner Facility Application</h2>
+        <div class="split-page-grid">
+          <div class="card">
+            <h2 class="card-title">Submit Partner Facility Application</h2>
           <form id="partner-form" novalidate>
             <div class="form-grid form-grid-2">
               <div class="form-group is-full">
@@ -134,6 +128,16 @@ export function renderPartnerView(container) {
               </div>
             </div>
           </form>
+        </div>
+
+          <aside class="card-subtle">
+            <h2 class="card-title">${Icons.building(16)} Approval Process</h2>
+            <div style="display:flex; flex-direction:column; gap:10px; font-size:0.86rem; color:var(--color-text-muted);">
+              <div><strong style="color:var(--color-text);">Pending:</strong> All new applications start as Pending until reviewed.</div>
+              <div><strong style="color:var(--color-text);">Approved:</strong> Verified listings appear publicly with your chosen access conditions and opening hours.</div>
+              <div><strong style="color:var(--color-text);">Rejected:</strong> Incomplete or ineligible applications are not published.</div>
+            </div>
+          </aside>
         </div>
       </div>
     </section>
