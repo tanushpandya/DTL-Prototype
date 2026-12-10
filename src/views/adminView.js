@@ -58,9 +58,9 @@ function renderAdminAuthGate(container, modeInfo, session) {
       <section class="page-section">
         <div class="container" style="max-width: 480px;">
           <div class="card">
-            <h1 style="font-size:1.35rem; margin-bottom:6px;">${Icons.lock(18)} Authorised Admin Sign In</h1>
+            <h1 style="font-size:1.35rem; margin-bottom:6px;">${Icons.lock(18)} Administrator Sign In</h1>
             <p class="field-hint" style="margin-bottom:16px;">
-              Sign in with a Supabase Auth account assigned <code>role = 'admin'</code> in <code>public.user_roles</code>.
+              Restricted access for authorised ToiletSure administrators and moderators.
             </p>
             ${
               session.error
@@ -106,24 +106,21 @@ function renderAdminAuthGate(container, modeInfo, session) {
     return;
   }
 
-  // Sample Demo Mode Auth Notice (honest about non-production demo mode)
+  // Offline / Local fallback notice when service backend is unconfigured
   container.innerHTML = `
     <section class="page-section">
-      <div class="container" style="max-width: 560px;">
+      <div class="container" style="max-width: 540px;">
         <div class="card">
-          <h1 style="font-size:1.35rem; margin-bottom:8px;">${Icons.lock(18)} Admin Dashboard (Demonstration Mode)</h1>
+          <h1 style="font-size:1.35rem; margin-bottom:8px;">${Icons.lock(18)} Administrator Sign In</h1>
           <div class="alert-banner alert-warning">
             ${Icons.alertTriangle(17)}
             <div>
-              <strong>Supabase Auth not configured:</strong> Live role-based authentication and Row Level Security activate once <code>.env</code> is linked to a Supabase project.
+              <strong>Live authentication service unavailable.</strong> Local management controls are available in offline mode only.
             </div>
           </div>
-          <p style="font-size:0.9rem; color:var(--color-text-muted); margin-bottom:16px;">
-            For faculty evaluation and local offline testing, you can open the restricted local demonstration dashboard below. Changes affect only your browser's LocalStorage sample data.
-          </p>
           <div class="action-btn-group">
-            <button type="button" class="btn btn-forest" id="enter-demo-admin-btn">Enter Demo Admin Mode</button>
-            <a href="#home" class="btn btn-secondary">Back to Worker View</a>
+            <button type="button" class="btn btn-forest" id="enter-demo-admin-btn">Continue to Local Management</button>
+            <a href="#home" class="btn btn-secondary">Back to Toilet Finder</a>
           </div>
         </div>
       </div>
@@ -149,31 +146,16 @@ function renderDashboardShell(container, modeInfo, session) {
       <div class="container">
         <div class="page-header-bar">
           <div>
-            <h1>Admin Dashboard</h1>
+            <h1>Manage Facilities &amp; Moderation</h1>
             <p class="page-intro">
-              Signed in as <strong>${esc(session.email || 'Admin')}</strong>
-              &bull; ${modeInfo.isLiveDatabase ? 'Live Supabase PostgreSQL + RLS' : 'Restricted Local Demo Simulation'}
+              Signed in as <strong>${esc(session.email || 'Administrator')}</strong>
             </p>
           </div>
           <div class="action-btn-group">
-            <a href="#home" class="btn btn-secondary btn-sm">Worker View</a>
-            ${
-              !modeInfo.isLiveDatabase
-                ? `<button type="button" class="btn btn-danger-outline btn-sm" id="adm-reset-demo">${Icons.rotateCcw(14)} Reset Sample Data</button>`
-                : ''
-            }
+            <a href="#home" class="btn btn-secondary btn-sm">Public Directory</a>
             <button type="button" class="btn btn-secondary btn-sm" id="adm-signout-btn">Sign Out</button>
           </div>
         </div>
-
-        ${
-          !modeInfo.isLiveDatabase
-            ? `<div class="alert-banner alert-warning">
-                 ${Icons.alertTriangle(17)}
-                 <div><strong>Demo Simulation Mode:</strong> Changes save to browser LocalStorage only. Live database protection requires Supabase Auth + SQL migrations.</div>
-               </div>`
-            : ''
-        }
 
         <div class="admin-tabs" role="tablist" aria-label="Admin sections">
           <button type="button" class="admin-tab-btn ${state.activeTab === 'overview' ? 'is-active' : ''}" data-tab="overview">Overview</button>
@@ -198,10 +180,6 @@ function renderDashboardShell(container, modeInfo, session) {
   document.getElementById('adm-signout-btn')?.addEventListener('click', async () => {
     await DataService.signOutAdmin();
     renderAdminView(container);
-  });
-
-  document.getElementById('adm-reset-demo')?.addEventListener('click', () => {
-    window.ToiletSureApp.promptResetDemoData();
   });
 
   const tabBody = document.getElementById('admin-tab-content');
@@ -249,23 +227,6 @@ function renderOverviewTab(tabEl, rootContainer) {
         <button type="button" class="btn btn-secondary btn-sm" data-jump="complaints">Review Complaints (${pendingComplaints})</button>
         <button type="button" class="btn btn-secondary btn-sm" data-jump="partners">Review Partner Apps (${pendingPartners})</button>
       </div>
-    </div>
-
-    <div class="card">
-      <details>
-        <summary style="cursor:pointer; font-weight:600; color:var(--color-forest);">Faculty Evaluation Walkthrough (11 Steps)</summary>
-        <ol style="margin:12px 0 0; padding-left:20px; font-size:0.88rem; display:flex; flex-direction:column; gap:4px;">
-          <li>Open Worker Homepage and search an area (e.g. Jayanagar).</li>
-          <li>Filter by water availability and verification status.</li>
-          <li>Open a facility's Details &amp; Ratings view.</li>
-          <li>Inspect existing approved ratings (or empty state).</li>
-          <li>Submit a 1–5 star review with feedback (enters Pending).</li>
-          <li>Submit a cleanliness or water complaint.</li>
-          <li>Open Admin Dashboard and view the Reviews &amp; Complaints tabs.</li>
-          <li>Approve the review and mark the complaint Reviewed/Resolved.</li>
-          <li>Return to Worker view to confirm the approved rating &amp; updated status appear publicly.</li>
-        </ol>
-      </details>
     </div>
   `;
 

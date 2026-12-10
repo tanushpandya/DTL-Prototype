@@ -197,7 +197,7 @@ export const DataService = {
     ensureDemoSeeded();
     const reviews = readDemoStore(DEMO_KEYS.REVIEWS, SAMPLE_REVIEWS);
     const created = {
-      id: `REV-DEMO-${100 + reviews.length + 1}`,
+      id: `TS-REV-${100 + reviews.length + 1}`,
       ...payload,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
@@ -231,7 +231,7 @@ export const DataService = {
     const target = facilities.find(f => f.id === facilityId);
 
     const created = {
-      id: `CMP-DEMO-${101 + complaints.length}`,
+      id: `TS-CMP-${101 + complaints.length}`,
       facility_name: target ? target.name : 'Unknown Facility',
       ...payload,
       created_at: new Date().toISOString(),
@@ -295,7 +295,7 @@ export const DataService = {
     ensureDemoSeeded();
     const partners = readDemoStore(DEMO_KEYS.PARTNERS, SAMPLE_PARTNER_REGISTRATIONS);
     const created = {
-      id: `PRT-DEMO-${String(partners.length + 1).padStart(3, '0')}`,
+      id: `TS-PRT-${String(partners.length + 1).padStart(3, '0')}`,
       ...payload,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
@@ -329,7 +329,7 @@ export const DataService = {
           isAdmin: false,
           mode: 'supabase',
           email: user.email,
-          error: 'Signed-in account does not have an admin role in public.user_roles.'
+          error: 'This account does not have administrator permissions.'
         };
       }
       return { authenticated: true, isAdmin: true, mode: 'supabase', email: user.email };
@@ -359,7 +359,7 @@ export const DataService = {
 
     if (roleErr || !roleRow || roleRow.role !== 'admin') {
       await supabase.auth.signOut();
-      throw new Error('Access denied: this user is not assigned role = admin in public.user_roles.');
+      throw new Error('Access denied: this account does not have administrator permissions.');
     }
     return data.user;
   },

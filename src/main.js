@@ -1,9 +1,8 @@
 /**
- * ToiletSure 2.0 — Main Entry Point, Hash Router, Connection Status & Modals
+ * ToiletSure — Application Shell, Router, Modals & Toast Notifications
  */
 
 import './styles/main.css';
-import { DataService } from './services/dataService.js';
 import { Icons, Utils } from './services/sampleData.js';
 import { renderWorkerView, renderHowItWorksView } from './views/workerView.js';
 import { renderDetailsView } from './views/detailsView.js';
@@ -32,7 +31,7 @@ function parseRoute() {
 }
 
 function updateActiveNav(route) {
-  const key = route === 'details' ? 'home' : route === 'finder' ? 'home' : route;
+  const key = route === 'details' || route === 'finder' ? 'home' : route;
   document.querySelectorAll('.nav-link[data-nav]').forEach(link => {
     const match = link.getAttribute('data-nav') === key;
     link.classList.toggle('is-active', match);
@@ -50,6 +49,12 @@ function closeMobileNav() {
   if (icon) icon.innerHTML = Icons.menu(18);
 }
 
+function triggerViewEnter(appView) {
+  appView.classList.remove('view-enter');
+  void appView.offsetWidth;
+  appView.classList.add('view-enter');
+}
+
 function renderCurrentRoute() {
   const appView = document.getElementById('app-view');
   if (!appView) return;
@@ -57,6 +62,7 @@ function renderCurrentRoute() {
   const { route, arg, params } = parseRoute();
   updateActiveNav(route);
   closeMobileNav();
+  triggerViewEnter(appView);
 
   switch (route) {
     case 'home':
@@ -92,25 +98,6 @@ function renderCurrentRoute() {
   }
 }
 
-function refreshStatusStrip() {
-  const dot = document.getElementById('db-status-dot');
-  const text = document.getElementById('db-status-text');
-  const footerReset = document.getElementById('footer-reset-btn');
-  const info = DataService.getModeInfo();
-
-  if (dot) dot.classList.toggle('is-live', info.isLiveDatabase);
-  if (text) {
-    text.textContent = info.isLiveDatabase
-      ? 'Connected to Supabase PostgreSQL'
-      : info.fallbackActive
-      ? 'Sample Demo Mode (Supabase connection fallback active)'
-      : 'Sample Demo Mode (Supabase environment variables not configured)';
-  }
-  if (footerReset) {
-    footerReset.hidden = info.isLiveDatabase;
-  }
-}
-
 function showToast(message, isError = false) {
   const region = document.getElementById('ts-toast-region');
   if (!region) return;
@@ -118,7 +105,10 @@ function showToast(message, isError = false) {
   el.className = `toast-item ${isError ? 'is-error' : ''}`;
   el.textContent = message;
   region.appendChild(el);
-  setTimeout(() => el.remove(), 3500);
+  setTimeout(() => {
+    el.classList.add('is-leaving');
+    setTimeout(() => el.remove(), 220);
+  }, 3400);
 }
 
 function closeModal() {
@@ -128,7 +118,15 @@ function closeModal() {
   modal.setAttribute('aria-hidden', 'true');
 }
 
-function openModal({ title, bodyHTML, confirmText = 'OK', cancelText = 'Cancel', confirmClass = 'btn-primary', onConfirm, hideCancel = false }) {
+function openModal({
+  title,
+  bodyHTML,
+  confirmText = 'OK',
+  cancelText = 'Cancel',
+  confirmClass = 'btn-primary',
+  onConfirm,
+  hideCancel = false
+}) {
   const modal = document.getElementById('ts-modal');
   const titleEl = document.getElementById('ts-modal-title');
   const bodyEl = document.getElementById('ts-modal-body');
@@ -159,46 +157,6 @@ function openModal({ title, bodyHTML, confirmText = 'OK', cancelText = 'Cancel',
   }
 }
 
-function promptResetDemoData() {
-  if (DataService.getModeInfo().isLiveDatabase) {
-    showToast('Reset is disabled in live Supabase mode.', true);
-    return;
-  }
-  openModal({
-    title: 'Reset Sample Demo Data?',
-    bodyHTML: `
-      <p style="margin-bottom:6px;">This restores your browser's LocalStorage sample facilities, clears demo complaints/reviews, and resets demo partner applications.</p>
-      <p class="field-hint" style="margin-bottom:0;">Production Supabase database records are never touched.</p>
-    `,
-    confirmText: 'Reset Sample Data',
-    confirmClass: 'btn-danger-outline',
-    onConfirm: () => {
-      DataService.resetDemoData();
-      renderCurrentRoute();
-      showToast('Sample demonstration data reset.');
-      return true;
-    }
-  });
-}
-
-function openDbSetupModal() {
-  const info = DataService.getModeInfo();
-  openModal({
-    title: 'Database Connection Status',
-    hideCancel: true,
-    confirmText: 'Close',
-    bodyHTML: info.isLiveDatabase
-      ? `<p>Connected to Supabase PostgreSQL via <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code>.</p>`
-      : `<p style="margin-bottom:8px;">ToiletSure is currently running in <strong>Sample Demo Mode</strong> using browser LocalStorage.</p>
-         <p class="field-hint" style="margin-bottom:8px;">To connect a live Supabase PostgreSQL database:</p>
-         <ol style="margin:0; padding-left:18px; font-size:0.86rem; display:flex; flex-direction:column; gap:4px;">
-           <li>Run SQL migrations in <code>supabase/migrations/001..003.sql</code>.</li>
-           <li>Copy <code>.env.example</code> to <code>.env</code> and set <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code>.</li>
-           <li>Restart Vite or redeploy with those environment variables configured.</li>
-         </ol>`
-  });
-}
-
 function initShell() {
   const toggle = document.getElementById('nav-toggle');
   const icon = document.getElementById('nav-toggle-icon');
@@ -221,19 +179,12 @@ function initShell() {
       closeMobileNav();
     }
   });
-
-  document.getElementById('footer-reset-btn')?.addEventListener('click', promptResetDemoData);
-  document.getElementById('db-setup-info-btn')?.addEventListener('click', openDbSetupModal);
-
-  refreshStatusStrip();
 }
 
 window.ToiletSureApp = {
   showToast,
   openModal,
   closeModal,
-  promptResetDemoData,
-  refreshStatusStrip,
   renderCurrentRoute
 };
 

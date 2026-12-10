@@ -218,7 +218,7 @@ export async function renderDetailsView(container, facilityId) {
                       <button type="submit" class="btn btn-primary" id="rev-submit-btn">
                         Submit Review
                       </button>
-                      <span class="field-hint">Submitted reviews enter moderation (Pending) before appearing publicly.</span>
+                      <span class="field-hint">Reviews are checked by a moderator before appearing publicly.</span>
                     </div>
                   </div>
                 </form>
@@ -307,13 +307,13 @@ export async function renderDetailsView(container, facilityId) {
                 </details>
 
                 <details class="collapsible-box">
-                  <summary>On-Site QR Feedback Sticker Concept</summary>
+                  <summary>On-Site QR Quick Report</summary>
                   <div class="collapsible-body">
                     <div style="display:flex; align-items:center; gap:12px;">
                       <div style="border:1px solid var(--color-border); padding:4px; border-radius:4px;">${renderQRGraphic()}</div>
                       <div>
-                        <p class="field-hint" style="margin-bottom:6px;">Quick scan link for workers at the entrance.</p>
-                        <a href="#report?facility=${encodeURIComponent(facility.id)}&source=qr" class="btn btn-secondary btn-sm">Simulate QR Report</a>
+                        <p class="field-hint" style="margin-bottom:6px;">Quick issue link for entrance QR placards.</p>
+                        <a href="#report?facility=${encodeURIComponent(facility.id)}&source=qr" class="btn btn-secondary btn-sm">Open Quick Issue Form</a>
                       </div>
                     </div>
                   </div>
@@ -436,8 +436,8 @@ function bindReviewForm(facilityId, container) {
           <div class="alert-banner alert-success" role="status">
             ${Icons.checkCircle(18)}
             <div>
-              <strong>Thank you! Your ${selectedRating}-star review has been saved.</strong>
-              <div>It is currently <strong>Pending</strong> moderation and will appear publicly once approved in Admin.</div>
+              <strong>Thank you! Your ${selectedRating}-star review has been received.</strong>
+              <div>It is awaiting moderation and will appear once approved.</div>
             </div>
           </div>
         `;

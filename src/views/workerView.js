@@ -113,6 +113,23 @@ function resetFilters() {
   state.cleanliness = 'All';
   state.womensOnly = false;
   state.accessibleOnly = false;
+
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = val;
+  };
+  const setCheck = (id, checked) => {
+    const el = document.getElementById(id);
+    if (el) el.checked = checked;
+  };
+  setVal('worker-search-input', '');
+  setVal('f-avail', 'All');
+  setVal('f-verif', 'All');
+  setVal('f-water', 'All');
+  setVal('f-clean', 'All');
+  setCheck('f-womens', false);
+  setCheck('f-access', false);
+  updateChips();
 }
 
 function renderFacilityCard(f) {
@@ -129,9 +146,10 @@ function renderFacilityCard(f) {
   return `
     <article class="facility-card" data-facility-id="${esc(f.id)}">
       <div>
+        <div class="facility-card-eyebrow">${esc(f.category)}</div>
         <h3 class="facility-card-title">${esc(f.name)}</h3>
         <div class="facility-card-sub">
-          ${Icons.mapPin(14)} ${esc(f.area)} &bull; ~${dist} km &bull; ${esc(f.category)}
+          ${Icons.mapPin(14)} <span>${esc(f.area)}</span> &bull; <span>~${dist} km away</span>
         </div>
       </div>
 
@@ -143,7 +161,7 @@ function renderFacilityCard(f) {
 
       <div class="facility-card-footer">
         <div class="card-rating-summary">${ratingHTML}</div>
-        <a href="#details/${encodeURIComponent(f.id)}" class="btn btn-secondary btn-sm">Details &amp; Ratings</a>
+        <a href="#details/${encodeURIComponent(f.id)}" class="btn btn-secondary btn-sm">View Details &rarr;</a>
       </div>
     </article>
   `;
@@ -315,7 +333,7 @@ function renderResults() {
     `;
     document.getElementById('empty-reset-btn')?.addEventListener('click', () => {
       resetFilters();
-      renderWorkerView(document.getElementById('app-view'), false);
+      renderResults();
     });
     return;
   }
@@ -324,8 +342,8 @@ function renderResults() {
     area.innerHTML = `
       <div class="map-wrapper">
         <div class="map-notice">
-          <span>Sample &amp; registered Bengaluru coordinates</span>
-          <span>Green = Verified &bull; Amber = Unverified &bull; Red = Reported/Closed</span>
+          <span>Bengaluru facility locations</span>
+          <span>Green = Verified &bull; Amber = Unverified &bull; Red = Reported / Closed</span>
         </div>
         <div id="ts-map-container"></div>
       </div>
@@ -342,9 +360,10 @@ export async function renderWorkerView(container, scrollToFinder = false) {
   container.innerHTML = `
     <section class="hero-section">
       <div class="container hero-inner">
+        <div class="hero-eyebrow">${Icons.shieldCheck(14)} Bengaluru Public &amp; Partner Toilet Directory</div>
         <h1 class="hero-title">A clean toilet, when you need one.</h1>
         <p class="hero-subtitle">
-          Check availability, running water, verification recency, and community ratings before walking away from work.
+          Explore nearby facilities, check running water and cleanliness updates, and read community reviews before stepping away from work.
         </p>
 
         <div class="search-box">
@@ -364,7 +383,8 @@ export async function renderWorkerView(container, scrollToFinder = false) {
             <button type="button" class="btn btn-secondary" id="near-me-btn">${Icons.locate(15)} Near Me</button>
           </form>
 
-          <div class="quick-areas" aria-label="Bengaluru areas">
+          <div class="quick-areas" aria-label="Popular Bengaluru areas">
+            <span class="quick-areas-label">Popular areas:</span>
             ${BENGALURU_AREAS.map(a => {
               const active = state.searchQuery.trim().toLowerCase() === a.name.toLowerCase();
               return `<button type="button" class="area-chip ${active ? 'is-selected' : ''}" data-area-chip="${esc(a.name)}">${esc(a.name)}</button>`;
@@ -461,20 +481,23 @@ export async function renderWorkerView(container, scrollToFinder = false) {
         <section class="compact-how-section" aria-label="How ToiletSure works">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <h2 style="margin-bottom:0;">How ToiletSure Works</h2>
-            <a href="#how-it-works" class="btn btn-ghost btn-sm">Full Guide &amp; Testing Protocol &rarr;</a>
+            <a href="#how-it-works" class="btn btn-ghost btn-sm">Learn More &rarr;</a>
           </div>
           <div class="compact-steps">
             <div class="compact-step">
-              <strong>1. Search your work area</strong>
-              Filter open facilities by running water, cleanliness, women's access, and step-free entry.
+              <span class="compact-step-num">1</span>
+              <strong>Search your area</strong>
+              Filter nearby facilities by open status, running water, cleanliness, women's access, and step-free entry.
             </div>
             <div class="compact-step">
-              <strong>2. Check verification &amp; ratings</strong>
-              Read verified check dates and approved worker reviews before walking away from work.
+              <span class="compact-step-num">2</span>
+              <strong>Check verification &amp; ratings</strong>
+              See when a facility was last checked alongside real ratings and feedback from fellow workers.
             </div>
             <div class="compact-step">
-              <strong>3. Rate or report issues</strong>
-              Share a 1–5 star rating or flag water/cleanliness problems to help other workers.
+              <span class="compact-step-num">3</span>
+              <strong>Rate or report issues</strong>
+              Leave a 1–5 star review or report water shortages and locked doors to keep listings accurate.
             </div>
           </div>
         </section>
@@ -501,19 +524,20 @@ async function loadFacilitiesAndRender() {
     const modeInfo = DataService.getModeInfo();
     if (metaEl) {
       metaEl.textContent = modeInfo.isLiveDatabase
-        ? 'Connected to live Supabase PostgreSQL database.'
-        : 'Sample Demo Mode (local browser data — Supabase not connected).';
+        ? 'Showing nearby public and partner toilet listings.'
+        : 'Showing illustrative Bengaluru listings.';
     }
     renderResults();
   } catch (err) {
     area.innerHTML = `
-      <div class="alert-banner alert-error" role="alert">
+      <div class="alert-banner alert-warning" role="alert">
         ${Icons.alertTriangle(18)}
         <div>
-          <strong>Could not reach Supabase database:</strong> ${Utils.escapeHTML(err.message)}
+          <strong>Live facility updates are currently unavailable.</strong>
+          <div>Please try again in a moment, or view our illustrative directory below.</div>
           <div style="margin-top:8px;">
             <button type="button" class="btn btn-secondary btn-sm" id="switch-demo-fallback-btn">
-              Switch to Sample Demo Mode
+              View Directory
             </button>
           </div>
         </div>
@@ -521,7 +545,6 @@ async function loadFacilitiesAndRender() {
     `;
     document.getElementById('switch-demo-fallback-btn')?.addEventListener('click', () => {
       DataService.enableDemoFallback(err.message);
-      window.ToiletSureApp.refreshStatusStrip();
       loadFacilitiesAndRender();
     });
   }
@@ -609,7 +632,7 @@ function bindWorkerEvents(container) {
 
   document.getElementById('clear-filters-btn')?.addEventListener('click', () => {
     resetFilters();
-    renderWorkerView(container, false);
+    renderResults();
   });
 }
 
@@ -629,32 +652,50 @@ export function renderHowItWorksView(container) {
           <div>
             <h1>How ToiletSure Works</h1>
             <p class="page-intro">
-              Built around the Design Thinking insight: <strong>&ldquo;Doubt changes behaviour before access fails.&rdquo;</strong>
+              Find clean, open, and water-equipped toilets across Bengaluru without guesswork.
             </p>
           </div>
-          <a href="#home" class="btn btn-primary">Back to Toilet Finder</a>
+          <a href="#home" class="btn btn-primary">Find Toilets Nearby</a>
+        </div>
+
+        <div class="compact-steps" style="margin-bottom: 24px;">
+          <div class="compact-step">
+            <span class="compact-step-num">1</span>
+            <strong>Search Before You Walk</strong>
+            Enter your work area or use location search to see nearby public toilets and partner establishments.
+          </div>
+          <div class="compact-step">
+            <span class="compact-step-num">2</span>
+            <strong>Confirm Water &amp; Condition</strong>
+            Review running water status, cleanliness, women's access, step-free entry, and community star ratings.
+          </div>
+          <div class="compact-step">
+            <span class="compact-step-num">3</span>
+            <strong>Keep Information Fresh</strong>
+            Share a rating after your visit or report locked gates and water shortages so others avoid wasted trips.
+          </div>
         </div>
 
         <div class="details-grid">
           <div class="card">
-            <h2 class="card-title">Status Definitions</h2>
-            <div style="display:flex; flex-direction:column; gap:10px; font-size:0.9rem;">
-              <div><strong>VERIFIED:</strong> ${esc(STATUS_DEFINITIONS.Verified)}</div>
-              <div><strong>UNVERIFIED:</strong> ${esc(STATUS_DEFINITIONS.Unverified)}</div>
-              <div><strong>REPORTED:</strong> ${esc(STATUS_DEFINITIONS.Reported)}</div>
-              <div><strong>CLOSED:</strong> ${esc(STATUS_DEFINITIONS.Closed)}</div>
+            <h2 class="card-title">Understanding Status Labels</h2>
+            <div style="display:flex; flex-direction:column; gap:12px; font-size:0.9rem;">
+              <div><strong>Verified:</strong> ${esc(STATUS_DEFINITIONS.Verified)}</div>
+              <div><strong>Unverified:</strong> ${esc(STATUS_DEFINITIONS.Unverified)}</div>
+              <div><strong>Reported:</strong> ${esc(STATUS_DEFINITIONS.Reported)}</div>
+              <div><strong>Closed:</strong> ${esc(STATUS_DEFINITIONS.Closed)}</div>
             </div>
           </div>
 
           <div class="card">
-            <h2 class="card-title">User Testing Protocol (3–5 Users)</h2>
-            <p class="field-hint">Prepared for real stakeholder validation. No user test results are fabricated.</p>
-            <ol style="margin:0; padding-left:18px; display:flex; flex-direction:column; gap:8px; font-size:0.9rem;">
-              <li>Search an area (e.g. Jayanagar) and filter by <em>Water: Available</em>.</li>
-              <li>Open a facility and inspect verification recency and community ratings.</li>
-              <li>Submit a star rating with written feedback (enters Pending moderation).</li>
-              <li>Submit a cleanliness or water issue report and verify it in Admin review.</li>
-            </ol>
+            <h2 class="card-title">For Local Businesses</h2>
+            <p style="font-size:0.9rem; color:var(--color-text-muted); margin-bottom:14px;">
+              Petrol pumps, restaurants, and commercial complexes can list their washrooms for outdoor workers with clear opening hours and access terms.
+            </p>
+            <div class="action-btn-group">
+              <a href="#partner" class="btn btn-secondary btn-sm">Partner With Us</a>
+              <a href="#report" class="btn btn-ghost btn-sm">Report an Issue</a>
+            </div>
           </div>
         </div>
       </div>

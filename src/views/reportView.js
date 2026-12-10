@@ -16,8 +16,8 @@ export async function renderReportView(container, params = {}) {
       <div class="container" style="max-width: 720px;">
         <div class="page-header-bar">
           <div>
-            <h1>Report a Toilet Issue</h1>
-            <p class="page-intro">Flag locked doors, missing water, or poor cleanliness so administrators can review and update the listing.</p>
+            <h1>Report an Issue</h1>
+            <p class="page-intro">Let us know about locked gates, water shortages, or cleanliness issues so listings stay reliable for everyone.</p>
           </div>
           <a href="#home" class="btn btn-secondary">${Icons.arrowLeft(15)} Back to Finder</a>
         </div>
@@ -131,8 +131,8 @@ export async function renderReportView(container, params = {}) {
             <div class="alert-banner alert-success" role="status">
               ${Icons.checkCircle(18)}
               <div>
-                <strong>Issue report submitted.</strong>
-                <div>Reference ID: <strong>${esc(created.id)}</strong> &bull; Status: <strong>${esc(created.complaint_status)}</strong>.</div>
+                <strong>Thank you — your report has been submitted.</strong>
+                <div>Reference: <strong>${esc(created.id)}</strong> &bull; Status: <strong>${esc(created.complaint_status)}</strong>.</div>
               </div>
             </div>
           `;
