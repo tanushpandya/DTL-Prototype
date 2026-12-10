@@ -3,116 +3,90 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="ToiletSure — Reliable toilet access, wherever work takes you. Civic-tech prototype helping outdoor workers in Bengaluru check toilet availability, water, cleanliness, and verification status.">
-  <title>ToiletSure — Reliable Toilet Access for Outdoor Workers</title>
+  <meta name="description" content="ToiletSure 2.0 — Reliable toilet access, verified conditions, and community ratings for outdoor workers in Bengaluru.">
+  <title>ToiletSure — Reliable Toilet Access</title>
 
-  <!-- Clean typography with safe system fallbacks -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-
-  <!-- Optional Leaflet stylesheet for interactive map (graceful fallback built in) -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-
-  <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
 
-  <!-- Prototype transparency bar -->
-  <div class="prototype-banner" role="region" aria-label="Prototype information">
-    <div class="container prototype-banner-inner">
-      <span class="prototype-pill">Design Thinking Lab Prototype</span>
-      <p>Showing illustrative Bengaluru sample data. Updates are saved locally in your browser.</p>
+  <!-- Honest Connection Status Bar -->
+  <div class="status-strip" role="region" aria-label="Database connection status">
+    <div class="container status-strip-inner">
+      <span>
+        <span class="status-dot" id="db-status-dot" aria-hidden="true"></span>
+        <span id="db-status-text">Checking database configuration...</span>
+      </span>
+      <button type="button" class="status-strip-btn" id="db-setup-info-btn">Database Info</button>
     </div>
   </div>
 
-  <!-- Shared Header & Navigation -->
-  <header class="site-header" id="site-header">
+  <!-- Shared Navigation Header -->
+  <header class="site-header">
     <div class="container header-inner">
-      <a href="#home" class="brand-logo" data-route="home" aria-label="ToiletSure Home">
+      <a href="#home" class="brand-logo" aria-label="ToiletSure Home">
         <span class="brand-mark" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
             <path d="m9 12 2 2 4-4"/>
           </svg>
         </span>
-        <span class="brand-text">
-          <span class="brand-name">ToiletSure</span>
-          <span class="brand-tag">Bengaluru Pilot Concept</span>
-        </span>
+        <span class="brand-name">ToiletSure</span>
       </a>
 
       <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav" aria-label="Toggle navigation menu">
-        <span class="nav-toggle-icon" id="nav-toggle-icon"></span>
-        <span class="nav-toggle-label">Menu</span>
+        <span id="nav-toggle-icon"></span>
+        <span>Menu</span>
       </button>
 
       <nav class="primary-nav" id="primary-nav" aria-label="Main navigation">
         <ul class="nav-list">
-          <li><a href="#home" class="nav-link" data-nav="home">Home</a></li>
-          <li><a href="#finder" class="nav-link" data-nav="finder">Find Toilets</a></li>
+          <li><a href="#home" class="nav-link" data-nav="home">Find Toilets</a></li>
           <li><a href="#how-it-works" class="nav-link" data-nav="how-it-works">How It Works</a></li>
           <li><a href="#partner" class="nav-link" data-nav="partner">Partner With Us</a></li>
-          <li><a href="#report" class="nav-link" data-nav="report">Report an Issue</a></li>
-          <li class="nav-admin-item">
-            <a href="#admin" class="nav-link nav-admin-link" data-nav="admin">Admin Demo</a>
-          </li>
+          <li><a href="#report" class="nav-link" data-nav="report">Report Issue</a></li>
+          <li class="nav-admin-item"><a href="#admin" class="nav-link nav-admin-link" data-nav="admin">Admin</a></li>
         </ul>
       </nav>
     </div>
   </header>
 
-  <!-- Main Single-Page Application Container -->
   <main id="main-content" class="main-content" tabindex="-1">
-    <div id="app-view" class="app-view">
-      <!-- Views rendered dynamically by JS modules -->
-      <div class="container loading-state">
-        <p>Loading ToiletSure prototype...</p>
+    <div id="app-view">
+      <div class="container page-section">
+        <div class="loading-panel">Loading ToiletSure...</div>
       </div>
     </div>
   </main>
 
-  <!-- Shared Footer -->
   <footer class="site-footer">
     <div class="container footer-inner">
-      <div class="footer-brand-col">
-        <div class="footer-logo-row">
-          <strong>ToiletSure</strong>
-          <span class="footer-badge">DT Lab Frontend Prototype</span>
+      <div>
+        <strong>ToiletSure 2.0</strong> &mdash; Reliable toilet access, wherever work takes you.
+        <div class="field-hint" style="margin-top:4px;">
+          Design Thinking Lab Civic-Tech Prototype &bull; &ldquo;Doubt changes behaviour before access fails.&rdquo;
         </div>
-        <p class="footer-tagline">Reliable toilet access, wherever work takes you.</p>
-        <p class="footer-note">
-          Core insight: <em>&ldquo;Doubt changes behaviour before access fails.&rdquo;</em> All locations, distances, statuses, and reports in this prototype are simulated demonstration records stored in browser LocalStorage. No live civic sensors or government approvals are claimed.
-        </p>
       </div>
-
-      <div class="footer-links-col">
-        <h3>Modules</h3>
-        <ul>
-          <li><a href="#home">Worker Home &amp; Finder</a></li>
-          <li><a href="#how-it-works">How It Works &amp; Testing Guide</a></li>
-          <li><a href="#report">Report an Issue</a></li>
-          <li><a href="#partner">Business Partner Portal</a></li>
-          <li><a href="#admin">Admin Demo Dashboard</a></li>
-        </ul>
-      </div>
-
-      <div class="footer-actions-col">
-        <h3>Prototype Controls</h3>
-        <p class="footer-small">Language structure: English active (structured for future regional language packs).</p>
-        <button type="button" class="btn btn-secondary btn-sm" id="footer-reset-btn">
-          Reset Demo Data
-        </button>
+      <div class="footer-links">
+        <a href="#home">Find Toilets</a>
+        <a href="#how-it-works">How It Works</a>
+        <a href="#partner">Partner With Us</a>
+        <a href="#report">Report Issue</a>
+        <a href="#admin">Admin</a>
+        <button type="button" class="btn btn-secondary btn-sm" id="footer-reset-btn">Reset Sample Data</button>
       </div>
     </div>
   </footer>
 
-  <!-- Reusable Confirmation / Dialog Modal -->
+  <!-- Reusable Modal -->
   <div class="modal-backdrop" id="ts-modal" hidden aria-hidden="true">
     <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="ts-modal-title">
       <div class="modal-header">
-        <h2 id="ts-modal-title" class="modal-title">Confirm Action</h2>
+        <h2 id="ts-modal-title" style="font-size:1.05rem; margin:0;">Notice</h2>
         <button type="button" class="modal-close" id="ts-modal-close" aria-label="Close dialog">&times;</button>
       </div>
       <div class="modal-body" id="ts-modal-body"></div>
@@ -120,19 +94,9 @@
     </div>
   </div>
 
-  <!-- Live toast notification region -->
   <div class="toast-region" id="ts-toast-region" aria-live="polite" aria-atomic="true"></div>
 
-  <!-- Optional Leaflet JS (falls back cleanly to schematic SVG map if offline/blocked) -->
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-
-  <!-- Application Modules -->
-  <script src="js/data.js"></script>
-  <script src="js/worker.js"></script>
-  <script src="js/details.js"></script>
-  <script src="js/reports.js"></script>
-  <script src="js/partner.js"></script>
-  <script src="js/admin.js"></script>
-  <script src="js/app.js"></script>
+  <script type="module" src="/src/main.js"></script>
 </body>
 </html>
