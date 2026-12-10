@@ -342,6 +342,23 @@ p {
   color: #FFFFFF;
 }
 
+.nav-admin-link {
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-forest);
+  font-weight: 600;
+}
+
+.nav-admin-link:hover {
+  background: var(--color-sage-soft);
+  border-color: var(--color-primary);
+}
+
+.nav-admin-link.is-active {
+  background: var(--color-forest);
+  border-color: var(--color-forest);
+  color: #FFFFFF;
+}
+
 @media (min-width: 860px) {
   .nav-toggle {
     display: none;
