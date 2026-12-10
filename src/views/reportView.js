@@ -6,6 +6,7 @@
 
 import { DataService } from '../services/dataService.js';
 import { REPORT_CATEGORIES, Icons, Utils } from '../services/sampleData.js';
+import { t } from '../i18n/translations.js';
 
 export async function renderReportView(container, params = {}) {
   const esc = Utils.escapeHTML;
@@ -16,10 +17,10 @@ export async function renderReportView(container, params = {}) {
       <div class="container">
         <div class="page-header-bar">
           <div>
-            <h1>Report an Issue</h1>
-            <p class="page-intro">Let us know about locked gates, water shortages, or cleanliness issues so listings stay reliable for everyone.</p>
+            <h1>${esc(t('report.title'))}</h1>
+            <p class="page-intro">${esc(t('report.subtitle'))}</p>
           </div>
-          <a href="#home" class="btn btn-secondary btn-sm">${Icons.arrowLeft(15)} Back to Finder</a>
+          <a href="#home" class="btn btn-secondary btn-sm">${Icons.arrowLeft(15)} ${esc(t('details.back'))}</a>
         </div>
 
         ${
@@ -40,13 +41,13 @@ export async function renderReportView(container, params = {}) {
             <form id="report-issue-form" novalidate hidden>
               <div class="form-grid">
                 <div class="form-group">
-                  <label for="rep-facility" class="form-label">Facility <span class="required-mark">*</span></label>
+                  <label for="rep-facility" class="form-label">${esc(t('report.facilityLabel'))} <span class="required-mark">*</span></label>
                   <select id="rep-facility" class="form-control" required></select>
                   <span class="field-error" id="err-rep-facility"></span>
                 </div>
 
                 <div class="form-group">
-                  <label for="rep-category" class="form-label">Issue Category <span class="required-mark">*</span></label>
+                  <label for="rep-category" class="form-label">${esc(t('report.categoryLabel'))} <span class="required-mark">*</span></label>
                   <select id="rep-category" class="form-control" required>
                     <option value="">-- Select issue --</option>
                     ${REPORT_CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
@@ -55,12 +56,12 @@ export async function renderReportView(container, params = {}) {
                 </div>
 
                 <div class="form-group">
-                  <label for="rep-desc" class="form-label">Details (optional)</label>
+                  <label for="rep-desc" class="form-label">${esc(t('report.detailsLabel'))}</label>
                   <textarea id="rep-desc" class="form-control" maxlength="500" placeholder="Example: Tap had no water around 1 PM."></textarea>
                 </div>
 
                 <div>
-                  <button type="submit" class="btn btn-primary" id="rep-submit-btn">Submit Report</button>
+                  <button type="submit" class="btn btn-primary" id="rep-submit-btn">${esc(t('report.submitBtn'))}</button>
                 </div>
               </div>
             </form>

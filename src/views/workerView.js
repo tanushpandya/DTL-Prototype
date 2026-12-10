@@ -1,11 +1,13 @@
 /**
- * ToiletSure 2.0 — Worker Home, Toilet Finder & How It Works Views
- * Redesigned to eliminate homepage clutter while preserving search, filters,
- * rating-aware sorting, map/list toggle, and geolocation fallback.
+ * ToiletSure — Worker Home, Toilet Finder & How It Works Views
+ * Includes accurate Haversine distances, Bengaluru opening-hours calculation,
+ * card reliability summaries, offline cache disclosure, and EN/KN/HI translations.
  */
 
 import { DataService } from '../services/dataService.js';
 import { BENGALURU_AREAS, STATUS_DEFINITIONS, Icons, Utils } from '../services/sampleData.js';
+import { calculateOpeningStatus } from '../utils/openingHours.js';
+import { t, translateValue } from '../i18n/translations.js';
 
 const CLEANLINESS_RANK = { Good: 1, Average: 2, Poor: 3, Unknown: 4 };
 
@@ -20,34 +22,45 @@ const state = {
   sortBy: 'distance',
   viewMode: 'list',
   userGeo: null,
-  geoNote: '',
+  geoNoteKey: '',
   leafletMap: null,
   facilitiesCache: []
 };
 
 export function badgeAvailability(status) {
-  if (status === 'Open') return `<span class="badge badge-success">${Icons.checkCircle(13)} Open</span>`;
-  if (status === 'Closed') return `<span class="badge badge-error">${Icons.xCircle(13)} Closed</span>`;
-  return `<span class="badge badge-neutral">Unknown</span>`;
+  if (status === 'Open') return `<span class="badge badge-success">${Icons.checkCircle(13)} ${Utils.escapeHTML(t('status.open'))}</span>`;
+  if (status === 'Closed') return `<span class="badge badge-error">${Icons.xCircle(13)} ${Utils.escapeHTML(t('status.closed'))}</span>`;
+  return `<span class="badge badge-neutral">${Utils.escapeHTML(t('status.unknown'))}</span>`;
 }
 
 export function badgeVerification(status) {
-  if (status === 'Verified') return `<span class="badge badge-success">${Icons.shieldCheck(13)} Verified</span>`;
-  if (status === 'Reported') return `<span class="badge badge-error">${Icons.alertTriangle(13)} Reported</span>`;
-  return `<span class="badge badge-warning">${Icons.clock(13)} Unverified</span>`;
+  if (status === 'Verified') return `<span class="badge badge-success">${Icons.shieldCheck(13)} ${Utils.escapeHTML(t('status.verified'))}</span>`;
+  if (status === 'Reported') return `<span class="badge badge-error">${Icons.alertTriangle(13)} ${Utils.escapeHTML(t('status.reported'))}</span>`;
+  return `<span class="badge badge-warning">${Icons.clock(13)} ${Utils.escapeHTML(t('status.unverified'))}</span>`;
 }
 
 function badgeWater(water) {
-  if (water === 'Available') return `<span class="badge badge-success">${Icons.droplet(13)} Water</span>`;
-  if (water === 'Unavailable') return `<span class="badge badge-error">${Icons.droplet(13)} No Water</span>`;
-  return `<span class="badge badge-neutral">${Icons.droplet(13)} Water Unknown</span>`;
+  if (water === 'Available') return `<span class="badge badge-success">${Icons.droplet(13)} ${Utils.escapeHTML(t('status.waterAvailable'))}</span>`;
+  if (water === 'Unavailable') return `<span class="badge badge-error">${Icons.droplet(13)} ${Utils.escapeHTML(t('status.waterUnavailable'))}</span>`;
+  return `<span class="badge badge-neutral">${Icons.droplet(13)} ${Utils.escapeHTML(t('status.waterUnknown'))}</span>`;
 }
 
-function getDistance(f) {
-  if (state.userGeo && f.latitude != null && f.longitude != null) {
-    return Utils.haversineKm(state.userGeo.lat, state.userGeo.lng, f.latitude, f.longitude);
+export function badgeScheduleStatus(openingHoursStr) {
+  const calc = calculateOpeningStatus(openingHoursStr);
+  if (!calc.reliable) {
+    return `<span class="badge badge-neutral">${Icons.clock(12)} ${Utils.escapeHTML(t('hours.unconfirmed'))}</span>`;
   }
-  return typeof f.distanceKm === 'number' ? f.distanceKm : 1.5;
+  if (calc.isOpen) {
+    return `<span class="badge badge-success">${Icons.clock(12)} ${Utils.escapeHTML(t('hours.openNow'))}</span>`;
+  }
+  return `<span class="badge badge-error">${Icons.clock(12)} ${Utils.escapeHTML(t('hours.closedNow'))}</span>`;
+}
+
+export function getDistanceKm(f) {
+  if (!state.userGeo || f.latitude == null || f.longitude == null) {
+    return null;
+  }
+  return Utils.haversineKm(state.userGeo.lat, state.userGeo.lng, f.latitude, f.longitude);
 }
 
 function filterAndSort(facilities) {
@@ -77,17 +90,24 @@ function filterAndSort(facilities) {
       if ((b.ratingStats?.count || 0) !== (a.ratingStats?.count || 0)) {
         return (b.ratingStats?.count || 0) - (a.ratingStats?.count || 0);
       }
-      return getDistance(a) - getDistance(b);
     }
     if (state.sortBy === 'recent') {
-      return (b.last_verified_at || '').localeCompare(a.last_verified_at || '');
+      const cmp = (b.last_verified_at || '').localeCompare(a.last_verified_at || '');
+      if (cmp !== 0) return cmp;
     }
     if (state.sortBy === 'cleanliness') {
       const ra = CLEANLINESS_RANK[a.cleanliness_status] || 9;
       const rb = CLEANLINESS_RANK[b.cleanliness_status] || 9;
-      return ra !== rb ? ra - rb : getDistance(a) - getDistance(b);
+      if (ra !== rb) return ra - rb;
     }
-    return getDistance(a) - getDistance(b);
+
+    // Nearest first (handles null distances gracefully by placing unavailable distances after known ones)
+    const da = getDistanceKm(a);
+    const db = getDistanceKm(b);
+    if (da !== null && db !== null) return da - db;
+    if (da !== null) return -1;
+    if (db !== null) return 1;
+    return (a.name || '').localeCompare(b.name || '');
   });
 
   return list;
@@ -134,14 +154,33 @@ function resetFilters() {
 
 function renderFacilityCard(f) {
   const esc = Utils.escapeHTML;
-  const dist = getDistance(f);
+  const dist = getDistanceKm(f);
+  const distText =
+    dist !== null
+      ? `~${dist} km (${t('card.walkEst', { mins: Math.max(1, Math.round(dist * 12)) })})`
+      : t('card.distanceUnavailable');
+
   const stats = f.ratingStats || { average: null, count: 0 };
   const ratingHTML =
     stats.count > 0
       ? `<span class="stars-inline" aria-hidden="true">${Utils.renderStarsText(stats.average)}</span>
          <strong>${stats.average.toFixed(1)}</strong>
-         <span class="field-hint">(${stats.count} ${stats.count === 1 ? 'review' : 'reviews'})</span>`
-      : `<span class="field-hint">Not rated yet</span>`;
+         <span class="field-hint">(${stats.count} ${esc(stats.count === 1 ? t('card.review') : t('card.reviews'))})</span>`
+      : `<span class="field-hint">${esc(t('card.notRated'))}</span>`;
+
+  const chk = f.checkinSummary || {};
+  const usableCount = Number(chk.recent_usable_count || 0);
+  const issueCount = Number(chk.recent_issue_count || 0);
+  const complaintCount24h = Number(f.recent_complaint_count || 0);
+
+  const communityParts = [];
+  if (usableCount > 0) communityParts.push(t('card.usableConfirmations', { count: usableCount }));
+  if (issueCount > 0 || complaintCount24h > 0) {
+    communityParts.push(t('card.recentReports', { count: Math.max(issueCount, complaintCount24h) }));
+  }
+  const communityText = communityParts.length ? communityParts.join(' • ') : t('card.noCheckins');
+
+  const verifiedDateStr = f.last_verified_at ? Utils.formatDate(f.last_verified_at) : t('status.unknown');
 
   return `
     <article class="facility-card" data-facility-id="${esc(f.id)}">
@@ -149,19 +188,30 @@ function renderFacilityCard(f) {
         <div class="facility-card-eyebrow">${esc(f.category)}</div>
         <h3 class="facility-card-title">${esc(f.name)}</h3>
         <div class="facility-card-sub">
-          ${Icons.mapPin(14)} <span>${esc(f.area)}</span> &bull; <span>~${dist} km away</span>
+          ${Icons.mapPin(14)} <span>${esc(f.area)}</span> &bull; <span>${esc(distText)}</span>
         </div>
       </div>
 
       <div class="facility-badges">
-        ${badgeAvailability(f.availability_status)}
+        ${f.availability_status === 'Closed' ? badgeAvailability('Closed') : badgeScheduleStatus(f.opening_hours)}
         ${badgeVerification(f.verification_status)}
         ${badgeWater(f.water_available)}
+        ${
+          f.repeated_complaint_warning
+            ? `<span class="badge badge-error">${Icons.alertTriangle(12)} ${esc(t('card.multiReports'))}</span>`
+            : ''
+        }
+      </div>
+
+      <div class="card-reliability-row">
+        <span>${esc(t('card.lastVerified', { date: verifiedDateStr }))}</span>
+        <span>&bull;</span>
+        <span>${esc(communityText)}</span>
       </div>
 
       <div class="facility-card-footer">
         <div class="card-rating-summary">${ratingHTML}</div>
-        <a href="#details/${encodeURIComponent(f.id)}" class="btn btn-secondary btn-sm">View Details &rarr;</a>
+        <a href="#details/${encodeURIComponent(f.id)}" class="btn btn-secondary btn-sm">${esc(t('finder.viewDetails'))} &rarr;</a>
       </div>
     </article>
   `;
@@ -199,8 +249,8 @@ function renderSchematicMap(container, facilities) {
     <div class="schematic-map-grid">
       <div class="schematic-canvas">
         <svg viewBox="0 0 600 340" width="100%" height="340" role="img" aria-label="Bengaluru facility locations">
-          <rect width="600" height="340" fill="#F8F8F4"></rect>
-          <text x="14" y="22" fill="#193D35" font-size="11" font-weight="700">Bengaluru Area Map (Offline-Ready View)</text>
+          <rect width="600" height="340" fill="transparent"></rect>
+          <text x="14" y="22" fill="currentColor" font-size="11" font-weight="700">Bengaluru Area Map</text>
           ${BENGALURU_AREAS.map(a => {
             const pt = project(a.lat, a.lng);
             return `<text x="${pt.x}" y="${pt.y - 14}" text-anchor="middle" fill="#747D76" font-size="10">${esc(a.name)}</text>`;
@@ -215,9 +265,9 @@ function renderSchematicMap(container, facilities) {
           <div class="map-pin-item">
             <div>
               <strong>${i + 1}. ${esc(f.name)}</strong>
-              <div class="field-hint">${esc(f.area)} &bull; ${esc(f.availability_status)}</div>
+              <div class="field-hint">${esc(f.area)} &bull; ${esc(translateValue(f.availability_status))}</div>
             </div>
-            <a href="#details/${encodeURIComponent(f.id)}" class="btn btn-secondary btn-sm">Details</a>
+            <a href="#details/${encodeURIComponent(f.id)}" class="btn btn-secondary btn-sm">${esc(t('finder.viewDetails'))}</a>
           </div>`
           )
           .join('')}
@@ -248,7 +298,7 @@ function mountMap(facilities) {
     state.leafletMap = null;
   }
 
-  if (typeof window.L === 'undefined') {
+  if (typeof window.L === 'undefined' || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
     renderSchematicMap(mapRoot, facilities);
     return;
   }
@@ -293,10 +343,10 @@ function mountMap(facilities) {
 
       const ratingLine =
         f.ratingStats?.count > 0
-          ? `Rating: ${f.ratingStats.average.toFixed(1)}/5 (${f.ratingStats.count})`
-          : 'Not rated yet';
+          ? `${t('finder.sortRating')}: ${f.ratingStats.average.toFixed(1)}/5 (${f.ratingStats.count})`
+          : t('card.notRated');
       marker.bindPopup(
-        `<strong>${Utils.escapeHTML(f.name)}</strong><br>${Utils.escapeHTML(f.area)} &bull; ${Utils.escapeHTML(f.availability_status)}<br>${ratingLine}<br><a href="#details/${encodeURIComponent(f.id)}">Details &rarr;</a>`
+        `<strong>${Utils.escapeHTML(f.name)}</strong><br>${Utils.escapeHTML(f.area)} &bull; ${Utils.escapeHTML(translateValue(f.availability_status))}<br>${Utils.escapeHTML(ratingLine)}<br><a href="#details/${encodeURIComponent(f.id)}">${Utils.escapeHTML(t('finder.viewDetails'))} &rarr;</a>`
       );
       bounds.push([f.latitude, f.longitude]);
     });
@@ -316,19 +366,20 @@ function renderResults() {
   const activeCount = activeFilterCount();
 
   if (countEl) {
-    countEl.textContent = `${filtered.length} ${filtered.length === 1 ? 'facility' : 'facilities'} shown`;
+    countEl.textContent =
+      filtered.length === 1 ? t('finder.shownOne') : t('finder.shown', { count: filtered.length });
   }
   if (clearBtn) {
     clearBtn.hidden = activeCount === 0;
-    clearBtn.textContent = `Clear Filters (${activeCount})`;
+    clearBtn.textContent = `${t('finder.clearFilters')} (${activeCount})`;
   }
 
   if (!filtered.length) {
     area.innerHTML = `
       <div class="empty-state">
-        <h3>No facilities match your selected filters</h3>
-        <p>Try clearing filters or searching another Bengaluru area such as Jayanagar, BTM Layout, or Koramangala.</p>
-        <button type="button" class="btn btn-primary" id="empty-reset-btn">Reset All Filters</button>
+        <h3>${Utils.escapeHTML(t('finder.emptyTitle'))}</h3>
+        <p>${Utils.escapeHTML(t('finder.emptyBody'))}</p>
+        <button type="button" class="btn btn-primary" id="empty-reset-btn">${Utils.escapeHTML(t('finder.resetFilters'))}</button>
       </div>
     `;
     document.getElementById('empty-reset-btn')?.addEventListener('click', () => {
@@ -343,7 +394,7 @@ function renderResults() {
       <div class="map-wrapper">
         <div class="map-notice">
           <span>Bengaluru facility locations</span>
-          <span>Green = Verified &bull; Amber = Unverified &bull; Red = Reported / Closed</span>
+          <span>Green = ${Utils.escapeHTML(t('status.verified'))} &bull; Amber = ${Utils.escapeHTML(t('status.unverified'))} &bull; Red = ${Utils.escapeHTML(t('status.reported'))} / ${Utils.escapeHTML(t('status.closed'))}</span>
         </div>
         <div id="ts-map-container"></div>
       </div>
@@ -361,102 +412,102 @@ export async function renderWorkerView(container, scrollToFinder = false) {
     <section class="hero-section">
       <div class="container hero-layout">
         <div>
-          <div class="hero-eyebrow">${Icons.shieldCheck(13)} Bengaluru Public &amp; Partner Directory</div>
-          <h1 class="hero-title">A clean toilet, when you need one.</h1>
-          <p class="hero-subtitle">
-            Check opening status, running water, and community reviews before stepping away from work.
-          </p>
+          <div class="hero-eyebrow">${Icons.shieldCheck(13)} ${esc(t('hero.eyebrow'))}</div>
+          <h1 class="hero-title">${esc(t('hero.title'))}</h1>
+          <p class="hero-subtitle">${esc(t('hero.subtitle'))}</p>
         </div>
 
         <div class="search-box">
           <form id="worker-search-form" class="search-row" role="search">
             <div class="search-input-wrap">
               <span class="search-input-icon">${Icons.search(16)}</span>
-              <label for="worker-search-input" class="sr-only">Search Bengaluru area or toilet name</label>
+              <label for="worker-search-input" class="sr-only">${esc(t('hero.searchPlaceholder'))}</label>
               <input
                 id="worker-search-input"
                 type="search"
                 class="search-input"
-                placeholder="Search area (e.g. Jayanagar, Koramangala)..."
+                placeholder="${esc(t('hero.searchPlaceholder'))}"
                 value="${esc(state.searchQuery)}"
               >
             </div>
-            <button type="submit" class="btn btn-primary">Search</button>
-            <button type="button" class="btn btn-secondary" id="near-me-btn">${Icons.locate(15)} Near Me</button>
+            <button type="submit" class="btn btn-primary">${esc(t('hero.searchBtn'))}</button>
+            <button type="button" class="btn btn-secondary" id="near-me-btn">${Icons.locate(15)} ${esc(t('hero.nearMe'))}</button>
           </form>
 
-          <div class="quick-areas" aria-label="Popular Bengaluru areas">
-            <span class="quick-areas-label">Areas:</span>
+          <div class="quick-areas" aria-label="Bengaluru areas">
+            <span class="quick-areas-label">${esc(t('hero.areasLabel'))}</span>
             ${BENGALURU_AREAS.map(a => {
               const active = state.searchQuery.trim().toLowerCase() === a.name.toLowerCase();
               return `<button type="button" class="area-chip ${active ? 'is-selected' : ''}" data-area-chip="${esc(a.name)}">${esc(a.name)}</button>`;
             }).join('')}
           </div>
-          ${state.geoNote ? `<p class="field-hint" style="margin: 6px 0 0;">${esc(state.geoNote)}</p>` : ''}
+          ${state.geoNoteKey ? `<p class="field-hint" id="geo-status-note" style="margin: 6px 0 0;" aria-live="polite">${esc(t(state.geoNoteKey))}</p>` : '<p class="field-hint" id="geo-status-note" style="margin: 6px 0 0;" aria-live="polite"></p>'}
         </div>
       </div>
     </section>
 
     <section class="finder-section" id="finder-section">
       <div class="container">
+        <div id="offline-cache-banner"></div>
+
         <div class="finder-controls">
           <div class="finder-top-bar">
             <div>
-              <div class="results-title" id="finder-count">Loading facilities...</div>
+              <div class="results-title" id="finder-count">${esc(t('finder.loading'))}</div>
               <div class="results-meta" id="finder-mode-meta"></div>
             </div>
 
             <div class="finder-actions-right">
               <label for="sort-select" class="sr-only">Sort facilities</label>
               <select id="sort-select" class="select-control">
-                <option value="distance" ${state.sortBy === 'distance' ? 'selected' : ''}>Nearest first</option>
-                <option value="rating" ${state.sortBy === 'rating' ? 'selected' : ''}>Highest rated</option>
-                <option value="recent" ${state.sortBy === 'recent' ? 'selected' : ''}>Recently verified</option>
-                <option value="cleanliness" ${state.sortBy === 'cleanliness' ? 'selected' : ''}>Best cleanliness</option>
+                <option value="distance" ${state.sortBy === 'distance' ? 'selected' : ''}>${esc(t('finder.sortNearest'))}</option>
+                <option value="rating" ${state.sortBy === 'rating' ? 'selected' : ''}>${esc(t('finder.sortRating'))}</option>
+                <option value="recent" ${state.sortBy === 'recent' ? 'selected' : ''}>${esc(t('finder.sortRecent'))}</option>
+                <option value="cleanliness" ${state.sortBy === 'cleanliness' ? 'selected' : ''}>${esc(t('finder.sortClean'))}</option>
               </select>
 
               <div class="view-toggle" role="group" aria-label="View mode">
-                <button type="button" class="view-toggle-btn ${state.viewMode === 'list' ? 'is-active' : ''}" data-view="list">${Icons.list(14)} List</button>
-                <button type="button" class="view-toggle-btn ${state.viewMode === 'map' ? 'is-active' : ''}" data-view="map">${Icons.map(14)} Map</button>
+                <button type="button" class="view-toggle-btn ${state.viewMode === 'list' ? 'is-active' : ''}" data-view="list">${Icons.list(14)} ${esc(t('finder.list'))}</button>
+                <button type="button" class="view-toggle-btn ${state.viewMode === 'map' ? 'is-active' : ''}" data-view="map">${Icons.map(14)} ${esc(t('finder.map'))}</button>
               </div>
             </div>
           </div>
 
           <div class="filters-row">
             <div class="filter-item">
-              <label for="f-avail">Availability</label>
+              <label for="f-avail">${esc(t('finder.filterAvail'))}</label>
               <select id="f-avail" class="select-control">
-                <option value="All" ${state.availability === 'All' ? 'selected' : ''}>All</option>
-                <option value="Open" ${state.availability === 'Open' ? 'selected' : ''}>Open</option>
-                <option value="Closed" ${state.availability === 'Closed' ? 'selected' : ''}>Closed</option>
-                <option value="Unknown" ${state.availability === 'Unknown' ? 'selected' : ''}>Unknown</option>
+                <option value="All" ${state.availability === 'All' ? 'selected' : ''}>${esc(t('finder.all'))}</option>
+                <option value="Open" ${state.availability === 'Open' ? 'selected' : ''}>${esc(t('status.open'))}</option>
+                <option value="Closed" ${state.availability === 'Closed' ? 'selected' : ''}>${esc(t('status.closed'))}</option>
+                <option value="Unknown" ${state.availability === 'Unknown' ? 'selected' : ''}>${esc(t('status.unknown'))}</option>
               </select>
             </div>
             <div class="filter-item">
-              <label for="f-verif">Verification</label>
+              <label for="f-verif">${esc(t('finder.filterVerif'))}</label>
               <select id="f-verif" class="select-control">
-                <option value="All" ${state.verification === 'All' ? 'selected' : ''}>All</option>
-                <option value="Verified" ${state.verification === 'Verified' ? 'selected' : ''}>Verified</option>
-                <option value="Unverified" ${state.verification === 'Unverified' ? 'selected' : ''}>Unverified</option>
-                <option value="Reported" ${state.verification === 'Reported' ? 'selected' : ''}>Reported</option>
+                <option value="All" ${state.verification === 'All' ? 'selected' : ''}>${esc(t('finder.all'))}</option>
+                <option value="Verified" ${state.verification === 'Verified' ? 'selected' : ''}>${esc(t('status.verified'))}</option>
+                <option value="Unverified" ${state.verification === 'Unverified' ? 'selected' : ''}>${esc(t('status.unverified'))}</option>
+                <option value="Reported" ${state.verification === 'Reported' ? 'selected' : ''}>${esc(t('status.reported'))}</option>
               </select>
             </div>
             <div class="filter-item">
-              <label for="f-water">Water</label>
+              <label for="f-water">${esc(t('finder.filterWater'))}</label>
               <select id="f-water" class="select-control">
-                <option value="All" ${state.water === 'All' ? 'selected' : ''}>All</option>
-                <option value="Available" ${state.water === 'Available' ? 'selected' : ''}>Available</option>
-                <option value="Unavailable" ${state.water === 'Unavailable' ? 'selected' : ''}>Unavailable</option>
-                <option value="Unknown" ${state.water === 'Unknown' ? 'selected' : ''}>Unknown</option>
+                <option value="All" ${state.water === 'All' ? 'selected' : ''}>${esc(t('finder.all'))}</option>
+                <option value="Available" ${state.water === 'Available' ? 'selected' : ''}>${esc(t('status.available'))}</option>
+                <option value="Unavailable" ${state.water === 'Unavailable' ? 'selected' : ''}>${esc(t('status.unavailable'))}</option>
+                <option value="Unknown" ${state.water === 'Unknown' ? 'selected' : ''}>${esc(t('status.unknown'))}</option>
               </select>
             </div>
             <div class="filter-item">
-              <label for="f-clean">Cleanliness</label>
+              <label for="f-clean">${esc(t('finder.filterClean'))}</label>
               <select id="f-clean" class="select-control">
-                <option value="All" ${state.cleanliness === 'All' ? 'selected' : ''}>All</option>
-                <option value="Good" ${state.cleanliness === 'Good' ? 'selected' : ''}>Good</option>
-                <option value="Average" ${state.cleanliness === 'Average' ? 'selected' : ''}>Average</option>
-                <option value="Poor" ${state.cleanliness === 'Poor' ? 'selected' : ''}>Poor</option>
+                <option value="All" ${state.cleanliness === 'All' ? 'selected' : ''}>${esc(t('finder.all'))}</option>
+                <option value="Good" ${state.cleanliness === 'Good' ? 'selected' : ''}>${esc(t('status.good'))}</option>
+                <option value="Average" ${state.cleanliness === 'Average' ? 'selected' : ''}>${esc(t('status.average'))}</option>
+                <option value="Poor" ${state.cleanliness === 'Poor' ? 'selected' : ''}>${esc(t('status.poor'))}</option>
               </select>
             </div>
           </div>
@@ -465,25 +516,25 @@ export async function renderWorkerView(container, scrollToFinder = false) {
             <div class="checkbox-group">
               <label class="checkbox-label">
                 <input type="checkbox" id="f-womens" ${state.womensOnly ? 'checked' : ''}>
-                <span>Women's facilities</span>
+                <span>${esc(t('finder.womens'))}</span>
               </label>
               <label class="checkbox-label">
                 <input type="checkbox" id="f-access" ${state.accessibleOnly ? 'checked' : ''}>
-                <span>Step-free access</span>
+                <span>${esc(t('finder.accessible'))}</span>
               </label>
             </div>
-            <button type="button" class="btn btn-secondary btn-sm" id="clear-filters-btn" hidden>Clear Filters</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="clear-filters-btn" hidden>${esc(t('finder.clearFilters'))}</button>
           </div>
         </div>
 
         <div id="finder-results-area">
-          <div class="loading-panel">Loading toilet facilities...</div>
+          <div class="loading-panel">${esc(t('finder.loading'))}</div>
         </div>
 
         <section class="compact-how-section" aria-label="How ToiletSure works">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-            <h2 style="margin-bottom:0;">How ToiletSure Works</h2>
-            <a href="#how-it-works" class="btn btn-ghost btn-sm">Learn More &rarr;</a>
+            <h2 style="margin-bottom:0;">${esc(t('nav.howItWorks'))}</h2>
+            <a href="#how-it-works" class="btn btn-ghost btn-sm">${esc(t('finder.viewDetails'))} &rarr;</a>
           </div>
           <div class="compact-steps">
             <div class="compact-step">
@@ -498,14 +549,14 @@ export async function renderWorkerView(container, scrollToFinder = false) {
                 <span class="compact-step-num">2</span>
                 <strong>Check verification &amp; ratings</strong>
               </div>
-              See when a facility was last checked alongside real ratings and feedback from fellow workers.
+              See when a facility was last checked alongside real ratings and recent user check-ins.
             </div>
             <div class="compact-step">
               <div class="compact-step-head">
                 <span class="compact-step-num">3</span>
-                <strong>Rate or report issues</strong>
+                <strong>Confirm, rate or report</strong>
               </div>
-              Leave a 1–5 star review or report water shortages and locked doors to keep listings accurate.
+              Share a quick check-in, rate your experience, or report locked gates and water shortages.
             </div>
           </div>
         </section>
@@ -525,13 +576,34 @@ export async function renderWorkerView(container, scrollToFinder = false) {
 async function loadFacilitiesAndRender() {
   const area = document.getElementById('finder-results-area');
   const metaEl = document.getElementById('finder-mode-meta');
+  const offlineEl = document.getElementById('offline-cache-banner');
   if (!area) return;
 
   try {
     state.facilitiesCache = await DataService.fetchFacilitiesWithRatings();
+    const cacheState = DataService.getCacheState();
     const modeInfo = DataService.getModeInfo();
+
+    if (offlineEl) {
+      if (cacheState.fromCache) {
+        const timeStr = cacheState.cachedAt
+          ? new Date(cacheState.cachedAt).toLocaleString('en-IN')
+          : 'earlier';
+        offlineEl.innerHTML = `
+          <div class="alert-banner alert-warning" role="status">
+            ${Icons.wifiOff(17)}
+            <div>${Utils.escapeHTML(t('offline.banner', { time: timeStr }))}</div>
+          </div>
+        `;
+      } else {
+        offlineEl.innerHTML = '';
+      }
+    }
+
     if (metaEl) {
-      metaEl.textContent = modeInfo.isLiveDatabase
+      metaEl.textContent = cacheState.fromCache
+        ? 'Offline cached view'
+        : modeInfo.isLiveDatabase
         ? 'Showing nearby public and partner toilet listings.'
         : 'Showing illustrative Bengaluru listings.';
     }
@@ -542,10 +614,10 @@ async function loadFacilitiesAndRender() {
         ${Icons.alertTriangle(18)}
         <div>
           <strong>Live facility updates are currently unavailable.</strong>
-          <div>Please try again in a moment, or view our illustrative directory below.</div>
+          <div>${Utils.escapeHTML(err.message || 'Please check your connection and try again.')}</div>
           <div style="margin-top:8px;">
             <button type="button" class="btn btn-secondary btn-sm" id="switch-demo-fallback-btn">
-              View Directory
+              View Illustrative Directory
             </button>
           </div>
         </div>
@@ -558,7 +630,7 @@ async function loadFacilitiesAndRender() {
   }
 }
 
-function bindWorkerEvents(container) {
+function bindWorkerEvents() {
   const input = document.getElementById('worker-search-input');
 
   document.getElementById('worker-search-form')?.addEventListener('submit', e => {
@@ -586,23 +658,32 @@ function bindWorkerEvents(container) {
   });
 
   document.getElementById('near-me-btn')?.addEventListener('click', () => {
+    const noteEl = document.getElementById('geo-status-note');
     if (!navigator.geolocation) {
-      state.geoNote = 'Browser geolocation unavailable; please select an area above.';
-      renderWorkerView(container, false);
+      state.geoNoteKey = 'hero.geoUnsupported';
+      if (noteEl) noteEl.textContent = t(state.geoNoteKey);
       return;
     }
+
     navigator.geolocation.getCurrentPosition(
       pos => {
         state.userGeo = { lat: pos.coords.latitude, lng: pos.coords.longitude };
         state.sortBy = 'distance';
-        state.geoNote = `Sorting by distance from browser coordinates (${pos.coords.latitude.toFixed(3)}, ${pos.coords.longitude.toFixed(3)}).`;
-        renderWorkerView(container, false);
+        const sortSel = document.getElementById('sort-select');
+        if (sortSel) sortSel.value = 'distance';
+        state.geoNoteKey = 'hero.geoGranted';
+        if (noteEl) noteEl.textContent = t(state.geoNoteKey);
+        renderResults();
       },
-      () => {
-        state.geoNote = 'Location permission declined; showing sample distances.';
-        renderWorkerView(container, false);
+      err => {
+        state.userGeo = null;
+        if (err.code === 1) state.geoNoteKey = 'hero.geoDenied';
+        else if (err.code === 3) state.geoNoteKey = 'hero.geoTimeout';
+        else state.geoNoteKey = 'hero.geoUnavailable';
+        if (noteEl) noteEl.textContent = t(state.geoNoteKey);
+        renderResults();
       },
-      { timeout: 6000 }
+      { timeout: 7000, maximumAge: 60000 }
     );
   });
 
@@ -658,51 +739,57 @@ export function renderHowItWorksView(container) {
       <div class="container">
         <div class="page-header-bar">
           <div>
-            <h1>How ToiletSure Works</h1>
+            <h1>${esc(t('nav.howItWorks'))}</h1>
             <p class="page-intro">
               Find clean, open, and water-equipped toilets across Bengaluru without guesswork.
             </p>
           </div>
-          <a href="#home" class="btn btn-primary">Find Toilets Nearby</a>
+          <a href="#home" class="btn btn-primary btn-sm">${esc(t('nav.findToilets'))}</a>
         </div>
 
-        <div class="compact-steps" style="margin-bottom: 24px;">
+        <div class="compact-steps" style="margin-bottom: 18px;">
           <div class="compact-step">
-            <span class="compact-step-num">1</span>
-            <strong>Search Before You Walk</strong>
-            Enter your work area or use location search to see nearby public toilets and partner establishments.
+            <div class="compact-step-head">
+              <span class="compact-step-num">1</span>
+              <strong>Search Before You Walk</strong>
+            </div>
+            Enter your work area or tap Near Me to calculate accurate distances to nearby public and partner toilets.
           </div>
           <div class="compact-step">
-            <span class="compact-step-num">2</span>
-            <strong>Confirm Water &amp; Condition</strong>
-            Review running water status, cleanliness, women's access, step-free entry, and community star ratings.
+            <div class="compact-step-head">
+              <span class="compact-step-num">2</span>
+              <strong>Confirm Water &amp; Schedule</strong>
+            </div>
+            See opening hours calculated in Bengaluru local time alongside recent community check-ins and user reviews.
           </div>
           <div class="compact-step">
-            <span class="compact-step-num">3</span>
-            <strong>Keep Information Fresh</strong>
-            Share a rating after your visit or report locked gates and water shortages so others avoid wasted trips.
+            <div class="compact-step-head">
+              <span class="compact-step-num">3</span>
+              <strong>Keep Information Fresh</strong>
+            </div>
+            Submit a quick check-in, rate your experience, or report locked gates and water shortages.
           </div>
         </div>
 
         <div class="details-grid">
           <div class="card">
             <h2 class="card-title">Understanding Status Labels</h2>
-            <div style="display:flex; flex-direction:column; gap:12px; font-size:0.9rem;">
-              <div><strong>Verified:</strong> ${esc(STATUS_DEFINITIONS.Verified)}</div>
-              <div><strong>Unverified:</strong> ${esc(STATUS_DEFINITIONS.Unverified)}</div>
-              <div><strong>Reported:</strong> ${esc(STATUS_DEFINITIONS.Reported)}</div>
-              <div><strong>Closed:</strong> ${esc(STATUS_DEFINITIONS.Closed)}</div>
+            <div style="display:flex; flex-direction:column; gap:10px; font-size:0.88rem;">
+              <div><strong>${esc(t('status.verified'))}:</strong> ${esc(STATUS_DEFINITIONS.Verified)}</div>
+              <div><strong>${esc(t('status.unverified'))}:</strong> ${esc(STATUS_DEFINITIONS.Unverified)}</div>
+              <div><strong>${esc(t('status.reported'))}:</strong> ${esc(STATUS_DEFINITIONS.Reported)}</div>
+              <div><strong>${esc(t('status.closed'))}:</strong> ${esc(STATUS_DEFINITIONS.Closed)}</div>
             </div>
           </div>
 
-          <div class="card">
+          <div class="card-subtle">
             <h2 class="card-title">For Local Businesses</h2>
-            <p style="font-size:0.9rem; color:var(--color-text-muted); margin-bottom:14px;">
+            <p style="font-size:0.88rem; color:var(--color-text-muted); margin-bottom:12px;">
               Petrol pumps, restaurants, and commercial complexes can list their washrooms for outdoor workers with clear opening hours and access terms.
             </p>
             <div class="action-btn-group">
-              <a href="#partner" class="btn btn-secondary btn-sm">Partner With Us</a>
-              <a href="#report" class="btn btn-ghost btn-sm">Report an Issue</a>
+              <a href="#partner" class="btn btn-secondary btn-sm">${esc(t('nav.partner'))}</a>
+              <a href="#report" class="btn btn-ghost btn-sm">${esc(t('nav.report'))}</a>
             </div>
           </div>
         </div>

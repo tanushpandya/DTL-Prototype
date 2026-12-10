@@ -1,12 +1,14 @@
 /**
- * ToiletSure 2.0 — Module 2: Toilet Details, Community Ratings & Reviews
- * Implements full 1-5 star interactive rating selector, rating breakdown,
- * approved review display, pending moderation submission, and collapsible extras.
+ * ToiletSure — Module 2: Facility Details, Crowd Check-Ins, Functional QR,
+ * Bengaluru Opening-Hours Status, and Community Ratings & Reviews
  */
 
 import { DataService } from '../services/dataService.js';
 import { STATUS_DEFINITIONS, Icons, Utils } from '../services/sampleData.js';
-import { badgeAvailability, badgeVerification } from './workerView.js';
+import { calculateOpeningStatus } from '../utils/openingHours.js';
+import { generateFacilityQRDataUrl, downloadFacilityQR, openPrintablePlacard } from '../utils/qr.js';
+import { t, translateValue } from '../i18n/translations.js';
+import { badgeAvailability, badgeVerification, badgeScheduleStatus, getDistanceKm } from './workerView.js';
 
 const RATING_LABELS = {
   1: 'Poor',
@@ -16,33 +18,13 @@ const RATING_LABELS = {
   5: 'Very good'
 };
 
-function renderQRGraphic() {
-  return `
-    <svg viewBox="0 0 36 36" width="56" height="56" aria-hidden="true">
-      <rect width="36" height="36" fill="#FFFFFF"></rect>
-      <rect x="2" y="2" width="10" height="10" fill="none" stroke="#193D35" stroke-width="2"></rect>
-      <rect x="5" y="5" width="4" height="4" fill="#193D35"></rect>
-      <rect x="24" y="2" width="10" height="10" fill="none" stroke="#193D35" stroke-width="2"></rect>
-      <rect x="27" y="5" width="4" height="4" fill="#193D35"></rect>
-      <rect x="2" y="24" width="10" height="10" fill="none" stroke="#193D35" stroke-width="2"></rect>
-      <rect x="5" y="27" width="4" height="4" fill="#193D35"></rect>
-      <rect x="15" y="4" width="3" height="3" fill="#477A62"></rect>
-      <rect x="15" y="10" width="6" height="3" fill="#193D35"></rect>
-      <rect x="11" y="15" width="6" height="6" fill="#477A62"></rect>
-      <rect x="27" y="16" width="6" height="5" fill="#193D35"></rect>
-      <rect x="15" y="24" width="4" height="4" fill="#193D35"></rect>
-      <rect x="23" y="26" width="8" height="5" fill="#193D35"></rect>
-    </svg>
-  `;
-}
-
-export async function renderDetailsView(container, facilityId) {
+export async function renderDetailsView(container, facilityId, params = {}) {
   const esc = Utils.escapeHTML;
 
   container.innerHTML = `
     <section class="page-section">
       <div class="container">
-        <div class="loading-panel">Loading facility details and community ratings...</div>
+        <div class="loading-panel">${esc(t('finder.loading'))}</div>
       </div>
     </section>
   `;
@@ -50,7 +32,7 @@ export async function renderDetailsView(container, facilityId) {
   try {
     const [detailData, allFacilities] = await Promise.all([
       DataService.fetchFacilityDetails(facilityId),
-      DataService.fetchFacilitiesWithRatings()
+      DataService.fetchFacilitiesWithRatings().catch(() => [])
     ]);
 
     if (!detailData || !detailData.facility) {
@@ -59,8 +41,8 @@ export async function renderDetailsView(container, facilityId) {
           <div class="container">
             <div class="empty-state">
               <h2>Facility not found</h2>
-              <p>This toilet facility could not be loaded.</p>
-              <a href="#home" class="btn btn-primary">Back to Toilet Finder</a>
+              <p>This toilet facility could not be found.</p>
+              <a href="#home" class="btn btn-primary">${esc(t('details.back'))}</a>
             </div>
           </div>
         </section>
@@ -68,11 +50,25 @@ export async function renderDetailsView(container, facilityId) {
       return;
     }
 
-    const { facility, approvedReviews, ratingStats } = detailData;
+    const { facility, approvedReviews, ratingStats, checkinSummary, fromCache } = detailData;
     const reliability = Utils.getReliability(facility);
     const days = Utils.daysSince(facility.last_verified_at);
+    const schedule = calculateOpeningStatus(facility.opening_hours);
+    const dist = getDistanceKm(facility);
+    const distLabel =
+      dist !== null
+        ? `~${dist} km (${t('card.walkEst', { mins: Math.max(1, Math.round(dist * 12)) })})`
+        : t('card.distanceUnavailable');
 
-    const alternatives = allFacilities
+    const scheduleDetailText = !schedule.reliable
+      ? t('hours.unconfirmed')
+      : schedule.state === 'open_24h'
+      ? t('hours.open24h')
+      : schedule.isOpen
+      ? `${t('hours.openNow')} • ${t('hours.closesAt', { time: schedule.nextTime })}`
+      : `${t('hours.closedNow')} • ${t('hours.opensAt', { time: schedule.nextTime })}`;
+
+    const alternatives = (allFacilities || [])
       .filter(f => f.id !== facility.id && f.availability_status === 'Open')
       .sort((a, b) => {
         const aSame = a.area === facility.area ? 0 : 1;
@@ -87,36 +83,72 @@ export async function renderDetailsView(container, facilityId) {
         ? `https://www.openstreetmap.org/?mlat=${encodeURIComponent(facility.latitude)}&mlon=${encodeURIComponent(facility.longitude)}#map=16/${encodeURIComponent(facility.latitude)}/${encodeURIComponent(facility.longitude)}`
         : null;
 
+    const latestUsableText = checkinSummary?.latest_usable_at
+      ? `${Utils.formatRelativeTime(checkinSummary.latest_usable_at)} (${Utils.formatDate(checkinSummary.latest_usable_at)})`
+      : t('details.noUsableYet');
+
+    const cacheState = DataService.getCacheState();
+    const isOfflineMode = Boolean(fromCache || cacheState.fromCache || (typeof navigator !== 'undefined' && navigator.onLine === false));
+
     container.innerHTML = `
       <section class="page-section">
         <div class="container">
           <div class="page-header-bar">
             <div>
               <a href="#home" class="btn btn-ghost btn-sm" style="padding-left:0; margin-bottom:4px;">
-                ${Icons.arrowLeft(15)} Back to Toilet Finder
+                ${Icons.arrowLeft(15)} ${esc(t('details.back'))}
               </a>
-              <div class="field-hint" style="text-transform:uppercase; font-weight:600; color:var(--color-primary);">
-                ${esc(facility.category)}
-              </div>
+              <div class="facility-card-eyebrow">${esc(facility.category)}</div>
               <h1>${esc(facility.name)}</h1>
               <p class="page-intro">
-                ${Icons.mapPin(15)} ${esc(facility.address)} &bull; <strong>${esc(facility.area)}</strong>
+                ${Icons.mapPin(15)} ${esc(facility.address)} &bull; <strong>${esc(facility.area)}</strong> &bull; ${esc(distLabel)}
               </p>
             </div>
 
             <div class="action-btn-group">
               <a href="#report?facility=${encodeURIComponent(facility.id)}" class="btn btn-secondary">
-                ${Icons.flag(15)} Report a Problem
+                ${Icons.flag(15)} ${esc(t('details.reportProblem'))}
               </a>
             </div>
           </div>
 
+          ${
+            params.source === 'qr'
+              ? `<div class="alert-banner alert-info" role="status">
+                   ${Icons.qrCode(17)}
+                   <div><strong>QR Check-In:</strong> Confirm whether this toilet is usable, leave a review, or report a problem below.</div>
+                 </div>`
+              : ''
+          }
+
+          ${
+            isOfflineMode
+              ? `<div class="alert-banner alert-warning" role="status">
+                   ${Icons.wifiOff(17)}
+                   <div>${esc(t('offline.banner', { time: cacheState.cachedAt ? new Date(cacheState.cachedAt).toLocaleString('en-IN') : 'earlier' }))}</div>
+                 </div>`
+              : ''
+          }
+
+          ${
+            facility.repeated_complaint_warning
+              ? `<div class="alert-banner alert-error" role="alert">
+                   ${Icons.alertTriangle(18)}
+                   <div>
+                     <strong>${esc(t('card.multiReports'))}:</strong> ${Number(facility.recent_complaint_count || 2)} active complaint(s) recorded in the last 24 hours. Please verify conditions or consider a nearby alternative.
+                   </div>
+                 </div>`
+              : ''
+          }
+
           <div class="details-grid">
             <div>
+              <!-- Suitability & Schedule Card -->
               <div class="card">
                 <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px;">
-                  <h2 class="card-title" style="margin-bottom:0;">Suitability &amp; Status</h2>
+                  <h2 class="card-title" style="margin-bottom:0;">${esc(t('details.suitability'))}</h2>
                   <div class="facility-badges">
+                    ${badgeScheduleStatus(facility.opening_hours)}
                     ${badgeAvailability(facility.availability_status)}
                     ${badgeVerification(facility.verification_status)}
                   </div>
@@ -124,38 +156,42 @@ export async function renderDetailsView(container, facilityId) {
 
                 <div class="kv-grid">
                   <div class="kv-item">
-                    <div class="kv-label">Opening Hours</div>
+                    <div class="kv-label">${esc(t('details.hours'))}</div>
                     <div class="kv-val">${esc(facility.opening_hours)}</div>
                   </div>
                   <div class="kv-item">
-                    <div class="kv-label">Water Availability</div>
-                    <div class="kv-val">${esc(facility.water_available)}</div>
+                    <div class="kv-label">${esc(t('details.scheduleNow'))}</div>
+                    <div class="kv-val">${esc(scheduleDetailText)}</div>
                   </div>
                   <div class="kv-item">
-                    <div class="kv-label">Cleanliness</div>
-                    <div class="kv-val">${esc(facility.cleanliness_status)}</div>
+                    <div class="kv-label">${esc(t('details.water'))}</div>
+                    <div class="kv-val">${esc(translateValue(facility.water_available))}</div>
                   </div>
                   <div class="kv-item">
-                    <div class="kv-label">Women's Facilities</div>
-                    <div class="kv-val">${esc(facility.womens_facility)}</div>
+                    <div class="kv-label">${esc(t('details.cleanliness'))}</div>
+                    <div class="kv-val">${esc(translateValue(facility.cleanliness_status))}</div>
                   </div>
                   <div class="kv-item">
-                    <div class="kv-label">Accessibility</div>
-                    <div class="kv-val">${esc(facility.accessibility_information)}</div>
+                    <div class="kv-label">${esc(t('details.womens'))}</div>
+                    <div class="kv-val">${esc(translateValue(facility.womens_facility))}</div>
                   </div>
                   <div class="kv-item">
-                    <div class="kv-label">Last Verified</div>
+                    <div class="kv-label">${esc(t('details.accessibility'))}</div>
+                    <div class="kv-val">${esc(translateValue(facility.accessibility_information))}</div>
+                  </div>
+                  <div class="kv-item">
+                    <div class="kv-label">${esc(t('details.lastVerified'))}</div>
                     <div class="kv-val">${esc(Utils.formatDate(facility.last_verified_at))}</div>
                   </div>
-                  <div class="kv-item" style="grid-column: 1 / -1;">
-                    <div class="kv-label">Access Conditions</div>
+                  <div class="kv-item" style="grid-column: span 2;">
+                    <div class="kv-label">${esc(t('details.accessConditions'))}</div>
                     <div class="kv-val">${esc(facility.access_conditions)}</div>
                   </div>
                 </div>
 
                 ${
                   days > 14
-                    ? `<div class="alert-banner alert-warning" style="margin-top:14px; margin-bottom:0;">
+                    ? `<div class="alert-banner alert-warning" style="margin-top:12px; margin-bottom:0;">
                          ${Icons.alertTriangle(17)}
                          <div>Older verification date (${days} days ago). Older records do not confirm current access.</div>
                        </div>`
@@ -163,16 +199,56 @@ export async function renderDetailsView(container, facilityId) {
                 }
               </div>
 
+              <!-- Crowd-Confirmed Facility Status Card -->
+              <div class="card" id="checkin-section">
+                <h2 class="card-title">${esc(t('details.communityStatus'))}</h2>
+                <p class="field-hint" style="margin-bottom:10px;">${esc(t('details.communityDisclaimer'))}</p>
+
+                <div class="kv-grid" style="margin-bottom:12px;">
+                  <div class="kv-item">
+                    <div class="kv-label">${esc(t('details.latestUsable'))}</div>
+                    <div class="kv-val" id="chk-latest-usable">${esc(latestUsableText)}</div>
+                  </div>
+                  <div class="kv-item">
+                    <div class="kv-label">${esc(t('details.recentUsableCount'))}</div>
+                    <div class="kv-val" id="chk-usable-count">${Number(checkinSummary?.recent_usable_count || 0)}</div>
+                  </div>
+                  <div class="kv-item">
+                    <div class="kv-label">${esc(t('details.recentIssueCount'))}</div>
+                    <div class="kv-val" id="chk-issue-count">${Number(checkinSummary?.recent_issue_count || 0)}</div>
+                  </div>
+                </div>
+
+                <div id="checkin-feedback-banner"></div>
+
+                <div style="font-size:0.86rem; font-weight:600;">${esc(t('details.confirmPrompt'))}</div>
+                <div class="checkin-grid" id="checkin-buttons">
+                  <button type="button" class="checkin-btn is-usable" data-checkin-status="Usable" ${isOfflineMode ? 'disabled' : ''}>
+                    ${Icons.thumbsUp(14)} ${esc(t('details.confirmUsable'))}
+                  </button>
+                  <button type="button" class="checkin-btn is-issue" data-checkin-status="Locked or closed" ${isOfflineMode ? 'disabled' : ''}>
+                    ${Icons.lock(14)} ${esc(t('details.confirmClosed'))}
+                  </button>
+                  <button type="button" class="checkin-btn is-issue" data-checkin-status="No water" ${isOfflineMode ? 'disabled' : ''}>
+                    ${Icons.droplet(14)} ${esc(t('details.confirmNoWater'))}
+                  </button>
+                  <button type="button" class="checkin-btn is-issue" data-checkin-status="Unclean" ${isOfflineMode ? 'disabled' : ''}>
+                    ${Icons.alertTriangle(14)} ${esc(t('details.confirmUnclean'))}
+                  </button>
+                </div>
+                ${isOfflineMode ? `<p class="field-hint" style="margin:8px 0 0;">${esc(t('offline.writeBlocked'))}</p>` : ''}
+              </div>
+
               <!-- Ratings & Reviews Section -->
               <div class="card" id="reviews-section">
-                <h2 class="card-title">Community Ratings &amp; Reviews</h2>
+                <h2 class="card-title">${esc(t('details.ratingsTitle'))}</h2>
 
                 ${renderRatingSummary(ratingStats)}
 
                 <div id="review-form-feedback"></div>
 
                 <form id="submit-review-form" novalidate style="padding-bottom: 14px; border-bottom: 1px solid var(--color-border); margin-bottom: 14px;">
-                  <h3 style="font-size:0.96rem; margin-bottom:10px;">Rate This Facility</h3>
+                  <h3 style="font-size:0.95rem; margin-bottom:10px;">Rate This Facility</h3>
                   <div class="form-grid form-grid-2">
                     <div class="form-group is-full">
                       <span class="form-label">Overall Rating <span class="required-mark">*</span></span>
@@ -215,18 +291,18 @@ export async function renderDetailsView(container, facilityId) {
                     </div>
 
                     <div class="form-group is-full">
-                      <button type="submit" class="btn btn-primary" id="rev-submit-btn">
-                        Submit Review
+                      <button type="submit" class="btn btn-primary" id="rev-submit-btn" ${isOfflineMode ? 'disabled' : ''}>
+                        ${esc(t('details.submitReview'))}
                       </button>
-                      <span class="field-hint">Reviews are checked by a moderator before appearing publicly.</span>
+                      <span class="field-hint">${isOfflineMode ? esc(t('offline.writeBlocked')) : 'Reviews are checked by a moderator before appearing publicly.'}</span>
                     </div>
                   </div>
                 </form>
 
-                <h3 id="approved-reviews-heading" style="font-size:0.96rem; margin-bottom:10px;">Approved Worker Reviews (${ratingStats.count})</h3>
+                <h3 id="approved-reviews-heading" style="font-size:0.95rem; margin-bottom:10px;">Approved Worker Reviews (${ratingStats.count})</h3>
                 ${
                   approvedReviews.length === 0
-                    ? '<p class="field-hint" style="margin-bottom:0;">No reviews yet – be the first to share your experience.</p>'
+                    ? `<p class="field-hint" style="margin-bottom:0;">${esc(t('details.noReviewsYet'))}</p>`
                     : `<ul class="review-list">
                         ${approvedReviews
                           .map(
@@ -239,7 +315,7 @@ export async function renderDetailsView(container, facilityId) {
                               </div>
                               <span class="field-hint">${esc(Utils.formatDate(r.created_at))}</span>
                             </div>
-                            ${r.review_text ? `<p style="margin-bottom:6px; font-size:0.9rem;">${esc(r.review_text)}</p>` : ''}
+                            ${r.review_text ? `<p style="margin-bottom:6px; font-size:0.88rem;">${esc(r.review_text)}</p>` : ''}
                             <div class="field-hint">By ${esc(r.display_name || 'Anonymous Worker')}</div>
                           </li>
                         `
@@ -260,13 +336,36 @@ export async function renderDetailsView(container, facilityId) {
                   </div>
                 </div>
                 <div class="field-hint" style="display:flex; flex-direction:column; gap:6px;">
-                  <div><strong>Verified:</strong> ${esc(STATUS_DEFINITIONS.Verified)}</div>
-                  <div><strong>Unverified:</strong> ${esc(STATUS_DEFINITIONS.Unverified)}</div>
-                  <div><strong>Reported:</strong> ${esc(STATUS_DEFINITIONS.Reported)}</div>
+                  <div><strong>${esc(t('status.verified'))}:</strong> ${esc(STATUS_DEFINITIONS.Verified)}</div>
+                  <div><strong>${esc(t('status.unverified'))}:</strong> ${esc(STATUS_DEFINITIONS.Unverified)}</div>
+                  <div><strong>${esc(t('status.reported'))}:</strong> ${esc(STATUS_DEFINITIONS.Reported)}</div>
                 </div>
               </div>
 
-              <div style="margin-top:16px;">
+              <!-- Functional QR Code Card -->
+              <div class="card" style="margin-top:14px;">
+                <h2 class="card-title">${Icons.qrCode(16)} ${esc(t('details.qrTitle'))}</h2>
+                <div class="qr-card-row">
+                  <div class="qr-image-frame" id="facility-qr-frame">
+                    <span class="field-hint">Generating QR...</span>
+                  </div>
+                  <div style="flex:1; min-width:160px;">
+                    <p class="field-hint" style="margin-bottom:10px;">
+                      Scan with any smartphone camera to open this facility page directly.
+                    </p>
+                    <div class="action-btn-group">
+                      <button type="button" class="btn btn-secondary btn-sm" id="download-qr-btn">
+                        ${Icons.download(14)} ${esc(t('details.downloadQr'))}
+                      </button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="print-placard-btn">
+                        ${Icons.printer(14)} ${esc(t('details.printPlacard'))}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div style="margin-top:12px;">
                 <details class="collapsible-box">
                   <summary>Directions &amp; Location Coordinates</summary>
                   <div class="collapsible-body">
@@ -296,26 +395,13 @@ export async function renderDetailsView(container, facilityId) {
                           <div class="map-pin-item">
                             <div>
                               <strong>${esc(alt.name)}</strong>
-                              <div class="field-hint">${esc(alt.area)} &bull; Water: ${esc(alt.water_available)}</div>
+                              <div class="field-hint">${esc(alt.area)} &bull; ${esc(translateValue(alt.water_available))}</div>
                             </div>
                             <a href="#details/${encodeURIComponent(alt.id)}" class="btn btn-secondary btn-sm">View</a>
                           </div>`
                             )
                             .join('')
                     }
-                  </div>
-                </details>
-
-                <details class="collapsible-box">
-                  <summary>On-Site QR Quick Report</summary>
-                  <div class="collapsible-body">
-                    <div style="display:flex; align-items:center; gap:12px;">
-                      <div style="border:1px solid var(--color-border); padding:4px; border-radius:4px;">${renderQRGraphic()}</div>
-                      <div>
-                        <p class="field-hint" style="margin-bottom:6px;">Quick issue link for entrance QR placards.</p>
-                        <a href="#report?facility=${encodeURIComponent(facility.id)}&source=qr" class="btn btn-secondary btn-sm">Open Quick Issue Form</a>
-                      </div>
-                    </div>
                   </div>
                 </details>
               </div>
@@ -325,16 +411,18 @@ export async function renderDetailsView(container, facilityId) {
       </section>
     `;
 
-    bindReviewForm(facility.id, container);
+    bindCheckinButtons(facility.id, container, params);
+    bindQRControls(facility);
+    bindReviewForm(facility.id, isOfflineMode);
   } catch (err) {
     container.innerHTML = `
       <section class="page-section">
         <div class="container">
           <div class="alert-banner alert-error" role="alert">
             ${Icons.alertTriangle(18)}
-            <div><strong>Error loading facility:</strong> ${esc(err.message)}</div>
+            <div><strong>Could not load facility details:</strong> ${esc(err.message)}</div>
           </div>
-          <a href="#home" class="btn btn-secondary">Back to Toilet Finder</a>
+          <a href="#home" class="btn btn-secondary">${esc(t('details.back'))}</a>
         </div>
       </section>
     `;
@@ -344,8 +432,8 @@ export async function renderDetailsView(container, facilityId) {
 function renderRatingSummary(stats) {
   if (!stats || stats.count === 0) {
     return `
-      <div class="alert-banner alert-info" style="margin-bottom:16px;">
-        <div>No reviews yet – be the first to share your experience.</div>
+      <div class="alert-banner alert-info" style="margin-bottom:14px;">
+        <div>${Utils.escapeHTML(t('details.noReviewsYet'))}</div>
       </div>
     `;
   }
@@ -376,7 +464,70 @@ function renderRatingSummary(stats) {
   `;
 }
 
-function bindReviewForm(facilityId, container) {
+function bindCheckinButtons(facilityId, container, params) {
+  const buttons = Array.from(document.querySelectorAll('[data-checkin-status]'));
+  const banner = document.getElementById('checkin-feedback-banner');
+  let submitting = false;
+
+  buttons.forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (submitting) return;
+      const status = btn.getAttribute('data-checkin-status');
+      submitting = true;
+      buttons.forEach(b => (b.disabled = true));
+
+      try {
+        await DataService.submitCheckin({ facilityId, status });
+        window.ToiletSureApp.showToast(`Status confirmed: ${status}`);
+        await renderDetailsView(container, facilityId, params);
+      } catch (err) {
+        if (banner) {
+          banner.innerHTML = `
+            <div class="alert-banner alert-warning" role="alert">
+              ${Icons.alertTriangle(17)}
+              <div>${Utils.escapeHTML(err.message)}</div>
+            </div>
+          `;
+        }
+        window.ToiletSureApp.showToast(err.message, true);
+        buttons.forEach(b => (b.disabled = false));
+      } finally {
+        submitting = false;
+      }
+    });
+  });
+}
+
+async function bindQRControls(facility) {
+  const frame = document.getElementById('facility-qr-frame');
+  if (frame) {
+    try {
+      const dataUrl = await generateFacilityQRDataUrl(facility.id, 220);
+      frame.innerHTML = `<img src="${dataUrl}" alt="Scannable QR code for ${Utils.escapeHTML(facility.name)}">`;
+    } catch {
+      frame.innerHTML = '<span class="field-hint">QR unavailable</span>';
+    }
+  }
+
+  document.getElementById('download-qr-btn')?.addEventListener('click', async () => {
+    try {
+      await downloadFacilityQR(facility);
+      window.ToiletSureApp.showToast('QR code PNG downloaded.');
+    } catch (err) {
+      window.ToiletSureApp.showToast(err.message || 'Could not download QR code.', true);
+    }
+  });
+
+  document.getElementById('print-placard-btn')?.addEventListener('click', async () => {
+    try {
+      await openPrintablePlacard(facility, t);
+    } catch (err) {
+      window.ToiletSureApp.showToast(err.message || 'Could not open placard print window.', true);
+    }
+  });
+}
+
+function bindReviewForm(facilityId, isOfflineMode) {
   let selectedRating = 0;
   let submitting = false;
 
@@ -408,7 +559,7 @@ function bindReviewForm(facilityId, container) {
 
   form?.addEventListener('submit', async e => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitting || isOfflineMode) return;
 
     if (selectedRating < 1 || selectedRating > 5) {
       if (errEl) errEl.textContent = 'Please select a star rating from 1 to 5 before submitting.';
@@ -463,7 +614,7 @@ function bindReviewForm(facilityId, container) {
       submitting = false;
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.textContent = 'Submit Review';
+        submitBtn.textContent = t('details.submitReview');
       }
     }
   });

@@ -6,6 +6,7 @@
 
 import { DataService } from '../services/dataService.js';
 import { BENGALURU_AREAS, Icons, Utils } from '../services/sampleData.js';
+import { t } from '../i18n/translations.js';
 
 export function renderPartnerView(container) {
   const esc = Utils.escapeHTML;
@@ -15,12 +16,10 @@ export function renderPartnerView(container) {
       <div class="container">
         <div class="page-header-bar">
           <div>
-            <h1>Make your facility part of a more accessible city.</h1>
-            <p class="page-intro">
-              Bengaluru petrol pumps, restaurants, and commercial complexes can welcome outdoor workers with clear opening hours and access terms.
-            </p>
+            <h1>${esc(t('partner.title'))}</h1>
+            <p class="page-intro">${esc(t('partner.subtitle'))}</p>
           </div>
-          <a href="#home" class="btn btn-secondary btn-sm">${Icons.arrowLeft(15)} Back to Finder</a>
+          <a href="#home" class="btn btn-secondary btn-sm">${Icons.arrowLeft(15)} ${esc(t('details.back'))}</a>
         </div>
 
         <div id="partner-feedback-area"></div>
@@ -124,7 +123,7 @@ export function renderPartnerView(container) {
               </div>
 
               <div class="form-group is-full">
-                <button type="submit" class="btn btn-primary" id="pt-submit-btn">Submit Application</button>
+                <button type="submit" class="btn btn-primary" id="pt-submit-btn">${esc(t('partner.submitBtn'))}</button>
               </div>
             </div>
           </form>

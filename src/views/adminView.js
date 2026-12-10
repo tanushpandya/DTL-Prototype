@@ -135,11 +135,12 @@ function renderAdminAuthGate(container, modeInfo, session) {
 
 function renderDashboardShell(container, modeInfo, session) {
   const esc = Utils.escapeHTML;
-  const { facilities, complaints, reviews, partners } = state.data;
+  const { facilities, complaints, reviews, partners, feedback = [] } = state.data;
 
   const pendingComplaints = complaints.filter(c => c.complaint_status === 'Pending').length;
   const pendingReviews = reviews.filter(r => r.moderation_status === 'Pending').length;
   const pendingPartners = partners.filter(p => p.registration_status === 'Pending').length;
+  const flaggedCount = facilities.filter(f => f.repeated_complaint_warning).length;
 
   container.innerHTML = `
     <section class="page-section">
@@ -149,6 +150,7 @@ function renderDashboardShell(container, modeInfo, session) {
             <h1>Manage Facilities &amp; Moderation</h1>
             <p class="page-intro">
               Signed in as <strong>${esc(session.email || 'Administrator')}</strong>
+              ${flaggedCount > 0 ? `&bull; <span class="badge badge-error">${flaggedCount} repeated-complaint alert(s)</span>` : ''}
             </p>
           </div>
           <div class="action-btn-group">
@@ -162,7 +164,8 @@ function renderDashboardShell(container, modeInfo, session) {
           <button type="button" class="admin-tab-btn ${state.activeTab === 'facilities' ? 'is-active' : ''}" data-tab="facilities">Facilities (${facilities.length})</button>
           <button type="button" class="admin-tab-btn ${state.activeTab === 'complaints' ? 'is-active' : ''}" data-tab="complaints">Complaints (${pendingComplaints} pending)</button>
           <button type="button" class="admin-tab-btn ${state.activeTab === 'reviews' ? 'is-active' : ''}" data-tab="reviews">Reviews (${pendingReviews} pending)</button>
-          <button type="button" class="admin-tab-btn ${state.activeTab === 'partners' ? 'is-active' : ''}" data-tab="partners">Partner Registrations (${pendingPartners} pending)</button>
+          <button type="button" class="admin-tab-btn ${state.activeTab === 'partners' ? 'is-active' : ''}" data-tab="partners">Partners (${pendingPartners} pending)</button>
+          <button type="button" class="admin-tab-btn ${state.activeTab === 'feedback' ? 'is-active' : ''}" data-tab="feedback">Site Feedback (${feedback.length})</button>
         </div>
 
         <div id="admin-tab-content"></div>
@@ -190,16 +193,30 @@ function renderDashboardShell(container, modeInfo, session) {
   else if (state.activeTab === 'complaints') renderComplaintsTab(tabBody, container);
   else if (state.activeTab === 'reviews') renderReviewsTab(tabBody, container);
   else if (state.activeTab === 'partners') renderPartnersTab(tabBody, container);
+  else if (state.activeTab === 'feedback') renderFeedbackTab(tabBody, container);
 }
 
 function renderOverviewTab(tabEl, rootContainer) {
+  const esc = Utils.escapeHTML;
   const { facilities, complaints, reviews, partners } = state.data;
   const verified = facilities.filter(f => f.verification_status === 'Verified').length;
+  const flagged = facilities.filter(f => f.repeated_complaint_warning);
   const pendingComplaints = complaints.filter(c => c.complaint_status === 'Pending').length;
   const pendingReviews = reviews.filter(r => r.moderation_status === 'Pending').length;
   const pendingPartners = partners.filter(p => p.registration_status === 'Pending').length;
 
   tabEl.innerHTML = `
+    ${
+      flagged.length > 0
+        ? `<div class="alert-banner alert-error" role="alert">
+             ${Icons.alertTriangle(18)}
+             <div>
+               <strong>Repeated-Complaint Alert:</strong> ${flagged.map(f => esc(f.name)).join(', ')} received multiple reports within 24 hours and require investigation.
+             </div>
+           </div>`
+        : ''
+    }
+
     <div class="kpi-grid">
       <div class="kpi-card">
         <div class="kpi-label">Total Facilities</div>
@@ -223,6 +240,7 @@ function renderOverviewTab(tabEl, rootContainer) {
       <h2 class="card-title">Pending Moderation Queue</h2>
       <p class="field-hint" style="margin-bottom:12px;">Jump directly to items awaiting administrative action:</p>
       <div class="action-btn-group">
+        <button type="button" class="btn btn-secondary btn-sm" data-jump="facilities">Flagged Facilities (${flagged.length})</button>
         <button type="button" class="btn btn-secondary btn-sm" data-jump="reviews">Moderate Reviews (${pendingReviews})</button>
         <button type="button" class="btn btn-secondary btn-sm" data-jump="complaints">Review Complaints (${pendingComplaints})</button>
         <button type="button" class="btn btn-secondary btn-sm" data-jump="partners">Review Partner Apps (${pendingPartners})</button>
@@ -270,6 +288,7 @@ function renderFacilitiesTab(tabEl, rootContainer) {
               <td data-label="Facility">
                 <strong>${esc(f.name)}</strong>
                 <div class="field-hint">${esc(f.category)} &bull; Water: ${esc(f.water_available)}</div>
+                ${f.repeated_complaint_warning ? `<span class="badge badge-error" style="margin-top:4px;">Multiple reports (24h: ${Number(f.recent_complaint_count || 0)})</span>` : ''}
               </td>
               <td data-label="Area">${esc(f.area)}</td>
               <td data-label="Availability">${badgeAvailability(f.availability_status)}</td>
@@ -277,7 +296,11 @@ function renderFacilitiesTab(tabEl, rootContainer) {
               <td data-label="Actions">
                 <div class="action-btn-group">
                   <a href="#details/${encodeURIComponent(f.id)}" class="btn btn-secondary btn-sm">View</a>
-                  <button type="button" class="btn btn-primary btn-sm" data-fac-verify="${esc(f.id)}">Verify</button>
+                  ${
+                    f.repeated_complaint_warning
+                      ? `<button type="button" class="btn btn-primary btn-sm" data-fac-clear-warn="${esc(f.id)}">Clear Warning &amp; Verify</button>`
+                      : `<button type="button" class="btn btn-primary btn-sm" data-fac-verify="${esc(f.id)}">Verify</button>`
+                  }
                   <button type="button" class="btn btn-secondary btn-sm" data-fac-toggle="${esc(f.id)}" data-next="${f.availability_status === 'Open' ? 'Closed' : 'Open'}">
                     ${f.availability_status === 'Open' ? 'Mark Closed' : 'Mark Open'}
                   </button>
@@ -305,6 +328,20 @@ function renderFacilitiesTab(tabEl, rootContainer) {
           verification_status: 'Verified'
         });
         window.ToiletSureApp.showToast('Facility marked Verified.');
+        renderAdminView(rootContainer);
+      } catch (err) {
+        window.ToiletSureApp.showToast(err.message, true);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  tabEl.querySelectorAll('[data-fac-clear-warn]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        await DataService.clearRepeatedComplaintWarning(btn.getAttribute('data-fac-clear-warn'));
+        window.ToiletSureApp.showToast('Repeated-complaint warning cleared and facility verified.');
         renderAdminView(rootContainer);
       } catch (err) {
         window.ToiletSureApp.showToast(err.message, true);
@@ -526,6 +563,63 @@ function renderPartnersTab(tabEl, rootContainer) {
       try {
         await DataService.reviewPartnerRegistration(btn.getAttribute('data-prt-id'), decision);
         window.ToiletSureApp.showToast(`Partner application ${decision}.`);
+        renderAdminView(rootContainer);
+      } catch (err) {
+        window.ToiletSureApp.showToast(err.message, true);
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+function renderFeedbackTab(tabEl, rootContainer) {
+  const esc = Utils.escapeHTML;
+  const feedback = state.data.feedback || [];
+
+  tabEl.innerHTML = `
+    <div class="card">
+      <h2 class="card-title">Website Experience Feedback (${feedback.length})</h2>
+      ${
+        feedback.length === 0
+          ? '<p class="field-hint" style="margin-bottom:0;">No website experience feedback submitted yet.</p>'
+          : `<table class="data-table">
+              <thead>
+                <tr>
+                  <th>Rating</th>
+                  <th>Comment</th>
+                  <th>Page</th>
+                  <th>Date</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${feedback
+                  .map(
+                    fb => `
+                  <tr>
+                    <td data-label="Rating"><span class="stars-inline">${Utils.renderStarsText(fb.rating)}</span> <strong>${fb.rating}/5</strong></td>
+                    <td data-label="Comment">${esc(fb.comment || '—')}</td>
+                    <td data-label="Page">${esc(fb.page_context || 'home')}</td>
+                    <td data-label="Date">${esc(Utils.formatDate(fb.created_at))}</td>
+                    <td data-label="Actions">
+                      <button type="button" class="btn btn-danger-outline btn-sm" data-fb-del="${esc(fb.id)}">Remove</button>
+                    </td>
+                  </tr>
+                `
+                  )
+                  .join('')}
+              </tbody>
+            </table>`
+      }
+    </div>
+  `;
+
+  tabEl.querySelectorAll('[data-fb-del]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        await DataService.deleteAppFeedback(btn.getAttribute('data-fb-del'));
+        window.ToiletSureApp.showToast('Feedback removed.');
         renderAdminView(rootContainer);
       } catch (err) {
         window.ToiletSureApp.showToast(err.message, true);

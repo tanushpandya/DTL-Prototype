@@ -55,7 +55,6 @@ export const SAMPLE_FACILITIES = [
     address: 'Near BMTC Bus Stand, 11th Main Rd, 4th Block, Jayanagar',
     latitude: 12.9288,
     longitude: 77.5835,
-    distanceKm: 0.3,
     opening_hours: '05:30 AM – 10:30 PM',
     availability_status: 'Open',
     verification_status: 'Verified',
@@ -75,7 +74,6 @@ export const SAMPLE_FACILITIES = [
     address: '16th Main Rd, BTM 2nd Stage, Bengaluru',
     latitude: 12.9152,
     longitude: 77.6092,
-    distanceKm: 0.6,
     opening_hours: '06:00 AM – 11:00 PM',
     availability_status: 'Open',
     verification_status: 'Verified',
@@ -95,7 +93,6 @@ export const SAMPLE_FACILITIES = [
     address: 'Outer Ring Rd Service Lane, JP Nagar 3rd Phase',
     latitude: 12.9078,
     longitude: 77.5904,
-    distanceKm: 0.9,
     opening_hours: '06:00 AM – 09:30 PM',
     availability_status: 'Open',
     verification_status: 'Reported',
@@ -115,7 +112,6 @@ export const SAMPLE_FACILITIES = [
     address: 'DVG Road Junction, Gandhi Bazaar, Basavanagudi',
     latitude: 12.9424,
     longitude: 77.5719,
-    distanceKm: 1.4,
     opening_hours: '08:00 AM – 09:00 PM',
     availability_status: 'Open',
     verification_status: 'Unverified',
@@ -135,7 +131,6 @@ export const SAMPLE_FACILITIES = [
     address: 'Kanakapura Rd, near BSK 2nd Stage Bus Terminus',
     latitude: 12.9248,
     longitude: 77.5479,
-    distanceKm: 1.8,
     opening_hours: '05:30 AM – 10:00 PM (Temporarily Closed)',
     availability_status: 'Closed',
     verification_status: 'Unverified',
@@ -155,7 +150,6 @@ export const SAMPLE_FACILITIES = [
     address: '4th Block, 80 Feet Rd, Koramangala',
     latitude: 12.9345,
     longitude: 77.6261,
-    distanceKm: 1.1,
     opening_hours: '07:00 AM – 10:30 PM',
     availability_status: 'Open',
     verification_status: 'Verified',
@@ -175,7 +169,6 @@ export const SAMPLE_FACILITIES = [
     address: '100 Feet Rd near 12th Main, Indiranagar',
     latitude: 12.9765,
     longitude: 77.6412,
-    distanceKm: 2.6,
     opening_hours: '06:00 AM – 11:30 PM',
     availability_status: 'Open',
     verification_status: 'Unverified',
@@ -195,7 +188,6 @@ export const SAMPLE_FACILITIES = [
     address: '8th Cross Market Lane, Malleshwaram',
     latitude: 13.0021,
     longitude: 77.5656,
-    distanceKm: 3.1,
     opening_hours: '06:00 AM – 09:00 PM',
     availability_status: 'Open',
     verification_status: 'Reported',
@@ -215,7 +207,6 @@ export const SAMPLE_FACILITIES = [
     address: 'East End Main Rd, 9th Block, Jayanagar',
     latitude: 12.9195,
     longitude: 77.5923,
-    distanceKm: 0.8,
     opening_hours: '09:00 AM – 08:30 PM',
     availability_status: 'Unknown',
     verification_status: 'Unverified',
@@ -235,7 +226,6 @@ export const SAMPLE_FACILITIES = [
     address: '100 Feet Rd, near Sony World Junction, Koramangala',
     latitude: 12.9369,
     longitude: 77.6285,
-    distanceKm: 1.3,
     opening_hours: '24 Hours (Attendant 6 AM – 10 PM)',
     availability_status: 'Open',
     verification_status: 'Verified',
@@ -323,7 +313,7 @@ export const Utils = {
   },
 
   haversineKm(lat1, lng1, lat2, lng2) {
-    if (lat2 == null || lng2 == null) return 2.5;
+    if (lat1 == null || lng1 == null || lat2 == null || lng2 == null) return null;
     const toRad = deg => (deg * Math.PI) / 180;
     const R = 6371;
     const dLat = toRad(lat2 - lat1);
@@ -332,6 +322,42 @@ export const Utils = {
       Math.sin(dLat / 2) ** 2 +
       Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
     return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 10) / 10;
+  },
+
+  formatRelativeTime(isoStr) {
+    if (!isoStr) return '';
+    const dt = new Date(isoStr);
+    if (isNaN(dt.getTime())) return '';
+    const diffMins = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 60000));
+    if (diffMins < 1) return 'Just now';
+    if (diffMins < 60) return `${diffMins} min(s) ago`;
+    const diffHrs = Math.floor(diffMins / 60);
+    if (diffHrs < 24) return `${diffHrs} hr(s) ago`;
+    const diffDays = Math.floor(diffHrs / 24);
+    return `${diffDays} day(s) ago`;
+  },
+
+  async getClientTokenHash() {
+    const key = 'toiletsure_client_token_v1';
+    let token = '';
+    try {
+      token = window.localStorage.getItem(key) || '';
+      if (!token) {
+        const bytes = new Uint8Array(16);
+        window.crypto.getRandomValues(bytes);
+        token = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+        window.localStorage.setItem(key, token);
+      }
+    } catch {
+      token = 'ephemeral-session-token-123456';
+    }
+    try {
+      if (window.crypto?.subtle) {
+        const buf = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+        return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+      }
+    } catch {}
+    return token.padEnd(32, '0');
   },
 
   computeRatingStats(approvedReviews) {
@@ -406,6 +432,13 @@ export const Icons = {
   rotateCcw: (s = 16) => Icons.svg('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>', s),
   menu: (s = 20) => Icons.svg('<line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>', s),
   close: (s = 20) => Icons.svg('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>', s),
+  sun: (s = 18) => Icons.svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>', s),
+  moon: (s = 18) => Icons.svg('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>', s),
+  download: (s = 15) => Icons.svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>', s),
+  printer: (s = 15) => Icons.svg('<polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/>', s),
+  wifiOff: (s = 16) => Icons.svg('<line x1="2" x2="22" y1="2" y2="22"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/><path d="M5 13a10 10 0 0 1 5.24-2.76"/><line x1="12" x2="12.01" y1="20" y2="20"/>', s),
+  messageSquare: (s = 15) => Icons.svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>', s),
+  thumbsUp: (s = 15) => Icons.svg('<path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>', s),
   star: (s = 16, filled = false) =>
     `<svg class="ts-icon" width="${s}" height="${s}" viewBox="0 0 24 24" fill="${filled ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`
 };

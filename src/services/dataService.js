@@ -1,6 +1,7 @@
 /**
- * ToiletSure 2.0 — Unified Data-Access Layer
- * Separates all Supabase PostgreSQL & LocalStorage Demo operations from UI modules.
+ * ToiletSure — Unified Data-Access Layer
+ * Handles Supabase PostgreSQL operations, public offline caching (never private/admin data),
+ * crowd check-in summaries, repeated-complaint flags, and in-app feedback.
  */
 
 import { supabase, isSupabaseConfigured } from './supabaseClient.js';
@@ -17,11 +18,16 @@ const DEMO_KEYS = {
   REVIEWS: 'toiletsure_v2_reviews',
   COMPLAINTS: 'toiletsure_v2_complaints',
   PARTNERS: 'toiletsure_v2_partners',
+  CHECKINS: 'toiletsure_v2_checkins',
+  FEEDBACK: 'toiletsure_v2_app_feedback',
   ADMIN_SESSION: 'toiletsure_v2_demo_admin'
 };
 
+const PUBLIC_CACHE_KEY = 'toiletsure_public_facilities_cache_v1';
+
 let runtimeFallbackToDemo = false;
 let lastConnectionError = null;
+let lastCacheState = { fromCache: false, cachedAt: null };
 
 function clone(data) {
   return JSON.parse(JSON.stringify(data));
@@ -55,6 +61,8 @@ function ensureDemoSeeded() {
   readDemoStore(DEMO_KEYS.REVIEWS, SAMPLE_REVIEWS);
   readDemoStore(DEMO_KEYS.COMPLAINTS, SAMPLE_COMPLAINTS);
   readDemoStore(DEMO_KEYS.PARTNERS, SAMPLE_PARTNER_REGISTRATIONS);
+  readDemoStore(DEMO_KEYS.CHECKINS, []);
+  readDemoStore(DEMO_KEYS.FEEDBACK, []);
 }
 
 function activeMode() {
@@ -64,20 +72,135 @@ function activeMode() {
   return 'demo';
 }
 
-function attachRatingsToFacilities(facilities, approvedReviews) {
-  const byFacility = new Map();
+function savePublicFacilityCache(enrichedFacilities) {
+  try {
+    // Store ONLY public non-sensitive facility summaries
+    const sanitized = enrichedFacilities.map(f => ({
+      id: f.id,
+      name: f.name,
+      category: f.category,
+      area: f.area,
+      address: f.address,
+      latitude: f.latitude,
+      longitude: f.longitude,
+      opening_hours: f.opening_hours,
+      availability_status: f.availability_status,
+      verification_status: f.verification_status,
+      water_available: f.water_available,
+      cleanliness_status: f.cleanliness_status,
+      womens_facility: f.womens_facility,
+      accessibility_information: f.accessibility_information,
+      access_conditions: f.access_conditions,
+      last_verified_at: f.last_verified_at,
+      repeated_complaint_warning: Boolean(f.repeated_complaint_warning),
+      recent_complaint_count: Number(f.recent_complaint_count || 0),
+      ratingStats: f.ratingStats,
+      checkinSummary: f.checkinSummary
+    }));
+    window.localStorage.setItem(
+      PUBLIC_CACHE_KEY,
+      JSON.stringify({ cachedAt: new Date().toISOString(), facilities: sanitized })
+    );
+  } catch {}
+}
+
+function readPublicFacilityCache() {
+  try {
+    const raw = window.localStorage.getItem(PUBLIC_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.facilities)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function computeCheckinSummaryFromRows(rows) {
+  const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const byFac = new Map();
+
+  (rows || [])
+    .filter(r => {
+      const ts = new Date(r.created_at).getTime();
+      return !isNaN(ts) && ts >= sevenDaysAgo;
+    })
+    .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
+    .forEach(r => {
+      if (!byFac.has(r.facility_id)) {
+        byFac.set(r.facility_id, {
+          facility_id: r.facility_id,
+          latest_usable_at: null,
+          recent_usable_count: 0,
+          recent_issue_count: 0,
+          latest_checkin_at: r.created_at,
+          latest_checkin_status: r.status
+        });
+      }
+      const entry = byFac.get(r.facility_id);
+      if (r.status === 'Usable') {
+        entry.recent_usable_count++;
+        if (!entry.latest_usable_at || r.created_at > entry.latest_usable_at) {
+          entry.latest_usable_at = r.created_at;
+        }
+      } else {
+        entry.recent_issue_count++;
+      }
+    });
+
+  return byFac;
+}
+
+function attachMetadataToFacilities(facilities, approvedReviews, checkinSummaryMap) {
+  const revByFac = new Map();
   (approvedReviews || []).forEach(r => {
-    if (!byFacility.has(r.facility_id)) byFacility.set(r.facility_id, []);
-    byFacility.get(r.facility_id).push(r);
+    if (!revByFac.has(r.facility_id)) revByFac.set(r.facility_id, []);
+    revByFac.get(r.facility_id).push(r);
   });
 
   return (facilities || []).map(f => {
-    const facReviews = byFacility.get(f.id) || [];
+    const facReviews = revByFac.get(f.id) || [];
+    const checkinSummary = checkinSummaryMap?.get(f.id) || {
+      facility_id: f.id,
+      latest_usable_at: null,
+      recent_usable_count: 0,
+      recent_issue_count: 0,
+      latest_checkin_at: null,
+      latest_checkin_status: null
+    };
     return {
       ...f,
-      ratingStats: Utils.computeRatingStats(facReviews)
+      repeated_complaint_warning: Boolean(f.repeated_complaint_warning),
+      recent_complaint_count: Number(f.recent_complaint_count || 0),
+      ratingStats: Utils.computeRatingStats(facReviews),
+      checkinSummary
     };
   });
+}
+
+function recalcDemoComplaintWarning(facilityId) {
+  const complaints = readDemoStore(DEMO_KEYS.COMPLAINTS, SAMPLE_COMPLAINTS);
+  const facilities = readDemoStore(DEMO_KEYS.FACILITIES, SAMPLE_FACILITIES);
+  const target = facilities.find(f => f.id === facilityId);
+  if (!target) return;
+
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  const active24h = complaints.filter(c => {
+    const ts = new Date(c.created_at).getTime();
+    return (
+      c.facility_id === facilityId &&
+      (c.complaint_status === 'Pending' || c.complaint_status === 'Reviewed') &&
+      !isNaN(ts) &&
+      ts >= cutoff
+    );
+  });
+
+  target.recent_complaint_count = active24h.length;
+  target.repeated_complaint_warning = active24h.length >= 2;
+  if (active24h.length >= 2) {
+    target.verification_status = 'Reported';
+  }
+  writeDemoStore(DEMO_KEYS.FACILITIES, facilities);
 }
 
 export const DataService = {
@@ -93,66 +216,156 @@ export const DataService = {
     };
   },
 
+  getCacheState() {
+    return { ...lastCacheState };
+  },
+
   enableDemoFallback(reason = '') {
     runtimeFallbackToDemo = true;
     lastConnectionError = reason || null;
     ensureDemoSeeded();
   },
 
-  retryLiveConnection() {
-    runtimeFallbackToDemo = false;
-    lastConnectionError = null;
-  },
-
   // --------------------------------------------------------------------------
-  // PUBLIC READ OPERATIONS
+  // PUBLIC READ OPERATIONS (With Offline Cache Support)
   // --------------------------------------------------------------------------
-  async fetchFacilitiesWithRatings() {
+  async fetchCheckinSummariesMap() {
     if (activeMode() === 'supabase') {
-      const [facRes, revRes] = await Promise.all([
-        supabase.from('facilities').select('*').order('name', { ascending: true }),
-        supabase.from('reviews').select('id, facility_id, rating').eq('moderation_status', 'Approved')
-      ]);
-
-      if (facRes.error) throw new Error(facRes.error.message || 'Failed to load facilities from Supabase.');
-      if (revRes.error) throw new Error(revRes.error.message || 'Failed to load ratings from Supabase.');
-
-      return attachRatingsToFacilities(facRes.data || [], revRes.data || []);
+      try {
+        const { data, error } = await supabase.rpc('get_facility_checkin_summaries');
+        if (error) {
+          // Graceful fallback if migration 004 has not been applied yet
+          console.warn('ToiletSure check-in summary RPC unavailable:', error.message);
+          return new Map();
+        }
+        const map = new Map();
+        (data || []).forEach(row => map.set(row.facility_id, row));
+        return map;
+      } catch {
+        return new Map();
+      }
     }
 
     ensureDemoSeeded();
+    return computeCheckinSummaryFromRows(readDemoStore(DEMO_KEYS.CHECKINS, []));
+  },
+
+  async fetchFacilitiesWithRatings() {
+    if (activeMode() === 'supabase') {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        const cached = readPublicFacilityCache();
+        if (cached) {
+          lastCacheState = { fromCache: true, cachedAt: cached.cachedAt };
+          return cached.facilities;
+        }
+        throw new Error('You are offline and no saved directory snapshot is available yet.');
+      }
+
+      try {
+        const [facRes, revRes, checkinMap] = await Promise.all([
+          supabase.from('facilities').select('*').order('name', { ascending: true }),
+          supabase.from('reviews').select('id, facility_id, rating').eq('moderation_status', 'Approved'),
+          this.fetchCheckinSummariesMap()
+        ]);
+
+        if (facRes.error) throw new Error(facRes.error.message || 'Failed to load facilities.');
+        if (revRes.error) throw new Error(revRes.error.message || 'Failed to load ratings.');
+
+        const enriched = attachMetadataToFacilities(facRes.data || [], revRes.data || [], checkinMap);
+        lastCacheState = { fromCache: false, cachedAt: null };
+        savePublicFacilityCache(enriched);
+        return enriched;
+      } catch (err) {
+        const cached = readPublicFacilityCache();
+        if (cached) {
+          lastCacheState = { fromCache: true, cachedAt: cached.cachedAt };
+          return cached.facilities;
+        }
+        throw err;
+      }
+    }
+
+    ensureDemoSeeded();
+    lastCacheState = { fromCache: false, cachedAt: null };
     const facilities = readDemoStore(DEMO_KEYS.FACILITIES, SAMPLE_FACILITIES);
     const reviews = readDemoStore(DEMO_KEYS.REVIEWS, SAMPLE_REVIEWS).filter(
       r => r.moderation_status === 'Approved'
     );
-    return attachRatingsToFacilities(facilities, reviews);
+    const checkinMap = computeCheckinSummaryFromRows(readDemoStore(DEMO_KEYS.CHECKINS, []));
+    const enriched = attachMetadataToFacilities(facilities, reviews, checkinMap);
+    savePublicFacilityCache(enriched);
+    return enriched;
   },
 
   async fetchFacilityDetails(facilityId) {
     if (activeMode() === 'supabase') {
-      const [facRes, revRes] = await Promise.all([
-        supabase.from('facilities').select('*').eq('id', facilityId).maybeSingle(),
-        supabase
-          .from('reviews')
-          .select('*')
-          .eq('facility_id', facilityId)
-          .eq('moderation_status', 'Approved')
-          .order('created_at', { ascending: false })
-      ]);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        const cached = readPublicFacilityCache();
+        const found = cached?.facilities.find(f => f.id === facilityId);
+        if (found) {
+          lastCacheState = { fromCache: true, cachedAt: cached.cachedAt };
+          return {
+            facility: found,
+            approvedReviews: [],
+            ratingStats: found.ratingStats || Utils.computeRatingStats([]),
+            checkinSummary: found.checkinSummary,
+            fromCache: true
+          };
+        }
+        throw new Error('You are offline and details for this facility are not cached.');
+      }
 
-      if (facRes.error) throw new Error(facRes.error.message || 'Failed to fetch facility.');
-      if (!facRes.data) return null;
-      if (revRes.error) throw new Error(revRes.error.message || 'Failed to fetch reviews.');
+      try {
+        const [facRes, revRes, checkinMap] = await Promise.all([
+          supabase.from('facilities').select('*').eq('id', facilityId).maybeSingle(),
+          supabase
+            .from('reviews')
+            .select('*')
+            .eq('facility_id', facilityId)
+            .eq('moderation_status', 'Approved')
+            .order('created_at', { ascending: false }),
+          this.fetchCheckinSummariesMap()
+        ]);
 
-      const approvedReviews = revRes.data || [];
-      return {
-        facility: facRes.data,
-        approvedReviews,
-        ratingStats: Utils.computeRatingStats(approvedReviews)
-      };
+        if (facRes.error) throw new Error(facRes.error.message || 'Failed to fetch facility.');
+        if (!facRes.data) return null;
+        if (revRes.error) throw new Error(revRes.error.message || 'Failed to fetch reviews.');
+
+        lastCacheState = { fromCache: false, cachedAt: null };
+        const approvedReviews = revRes.data || [];
+        return {
+          facility: facRes.data,
+          approvedReviews,
+          ratingStats: Utils.computeRatingStats(approvedReviews),
+          checkinSummary: checkinMap.get(facilityId) || {
+            facility_id: facilityId,
+            latest_usable_at: null,
+            recent_usable_count: 0,
+            recent_issue_count: 0,
+            latest_checkin_at: null,
+            latest_checkin_status: null
+          },
+          fromCache: false
+        };
+      } catch (err) {
+        const cached = readPublicFacilityCache();
+        const found = cached?.facilities.find(f => f.id === facilityId);
+        if (found) {
+          lastCacheState = { fromCache: true, cachedAt: cached.cachedAt };
+          return {
+            facility: found,
+            approvedReviews: [],
+            ratingStats: found.ratingStats || Utils.computeRatingStats([]),
+            checkinSummary: found.checkinSummary,
+            fromCache: true
+          };
+        }
+        throw err;
+      }
     }
 
     ensureDemoSeeded();
+    lastCacheState = { fromCache: false, cachedAt: null };
     const facilities = readDemoStore(DEMO_KEYS.FACILITIES, SAMPLE_FACILITIES);
     const facility = facilities.find(f => f.id === facilityId) || null;
     if (!facility) return null;
@@ -161,22 +374,86 @@ export const DataService = {
     const approvedReviews = allReviews
       .filter(r => r.facility_id === facilityId && r.moderation_status === 'Approved')
       .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+    const checkinMap = computeCheckinSummaryFromRows(readDemoStore(DEMO_KEYS.CHECKINS, []));
 
     return {
       facility,
       approvedReviews,
-      ratingStats: Utils.computeRatingStats(approvedReviews)
+      ratingStats: Utils.computeRatingStats(approvedReviews),
+      checkinSummary: checkinMap.get(facilityId) || {
+        facility_id: facilityId,
+        latest_usable_at: null,
+        recent_usable_count: 0,
+        recent_issue_count: 0,
+        latest_checkin_at: null,
+        latest_checkin_status: null
+      },
+      fromCache: false
     };
   },
 
   // --------------------------------------------------------------------------
-  // PUBLIC WRITE OPERATIONS (Reviews -> Pending, Complaints -> Pending, Partner -> Pending)
+  // PUBLIC WRITE OPERATIONS
   // --------------------------------------------------------------------------
+  async submitCheckin({ facilityId, status }) {
+    const allowed = ['Usable', 'Locked or closed', 'No water', 'Unclean'];
+    if (!facilityId) throw new Error('Facility is required.');
+    if (!allowed.includes(status)) throw new Error('Invalid status confirmation.');
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error('You appear to be offline. Please reconnect to submit a confirmation.');
+    }
+
+    const clientTokenHash = await Utils.getClientTokenHash();
+
+    if (activeMode() === 'supabase') {
+      const { error } = await supabase.from('facility_checkins').insert([
+        {
+          facility_id: facilityId,
+          status,
+          client_token_hash: clientTokenHash
+        }
+      ]);
+      if (error) {
+        if (error.message && error.message.toLowerCase().includes('30 minutes')) {
+          throw new Error(error.message);
+        }
+        throw new Error(error.message || 'Could not save confirmation.');
+      }
+      return { facility_id: facilityId, status, created_at: new Date().toISOString() };
+    }
+
+    ensureDemoSeeded();
+    const checkins = readDemoStore(DEMO_KEYS.CHECKINS, []);
+    const thirtyMinsAgo = Date.now() - 30 * 60 * 1000;
+    const recent = checkins.find(
+      c =>
+        c.facility_id === facilityId &&
+        c.client_token_hash === clientTokenHash &&
+        new Date(c.created_at).getTime() >= thirtyMinsAgo
+    );
+    if (recent) {
+      throw new Error('Please wait 30 minutes before submitting another status confirmation for this facility.');
+    }
+    const created = {
+      id: `CHK-${Date.now()}`,
+      facility_id: facilityId,
+      status,
+      client_token_hash: clientTokenHash,
+      created_at: new Date().toISOString()
+    };
+    checkins.push(created);
+    writeDemoStore(DEMO_KEYS.CHECKINS, checkins);
+    return created;
+  },
+
   async submitReview({ facilityId, rating, reviewTitle, reviewText, displayName }) {
     const cleanRating = Number(rating);
     if (!facilityId) throw new Error('Facility is required.');
     if (!Number.isInteger(cleanRating) || cleanRating < 1 || cleanRating > 5) {
       throw new Error('Please select a star rating between 1 and 5.');
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error('You appear to be offline. Please reconnect to submit a review.');
     }
 
     const payload = {
@@ -190,7 +467,7 @@ export const DataService = {
 
     if (activeMode() === 'supabase') {
       const { data, error } = await supabase.from('reviews').insert([payload]).select().single();
-      if (error) throw new Error(error.message || 'Could not save review to database.');
+      if (error) throw new Error(error.message || 'Could not save review.');
       return data;
     }
 
@@ -200,8 +477,7 @@ export const DataService = {
       id: `TS-REV-${100 + reviews.length + 1}`,
       ...payload,
       created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      is_sample: false
+      updated_at: new Date().toISOString()
     };
     reviews.push(created);
     writeDemoStore(DEMO_KEYS.REVIEWS, reviews);
@@ -211,6 +487,9 @@ export const DataService = {
   async submitComplaint({ facilityId, issueCategory, description }) {
     if (!facilityId) throw new Error('Please choose a facility.');
     if (!issueCategory) throw new Error('Please select an issue category.');
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error('You appear to be offline. Please reconnect to submit an issue report.');
+    }
 
     const payload = {
       facility_id: facilityId,
@@ -221,7 +500,7 @@ export const DataService = {
 
     if (activeMode() === 'supabase') {
       const { data, error } = await supabase.from('complaints').insert([payload]).select().single();
-      if (error) throw new Error(error.message || 'Could not submit complaint to database.');
+      if (error) throw new Error(error.message || 'Could not submit complaint.');
       return data;
     }
 
@@ -232,23 +511,21 @@ export const DataService = {
 
     const created = {
       id: `TS-CMP-${101 + complaints.length}`,
-      facility_name: target ? target.name : 'Unknown Facility',
+      facility_name: target ? target.name : 'Facility',
       ...payload,
       created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      is_sample: false
+      updated_at: new Date().toISOString()
     };
     complaints.push(created);
     writeDemoStore(DEMO_KEYS.COMPLAINTS, complaints);
-
-    if (target) {
-      target.verification_status = 'Reported';
-      writeDemoStore(DEMO_KEYS.FACILITIES, facilities);
-    }
+    recalcDemoComplaintWarning(facilityId);
     return created;
   },
 
   async submitPartnerRegistration(formData) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error('You appear to be offline. Please reconnect to submit your application.');
+    }
     const required = [
       'business_name',
       'contact_person',
@@ -298,12 +575,56 @@ export const DataService = {
       id: `TS-PRT-${String(partners.length + 1).padStart(3, '0')}`,
       ...payload,
       created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-      is_sample: false
+      updated_at: new Date().toISOString()
     };
     partners.push(created);
     writeDemoStore(DEMO_KEYS.PARTNERS, partners);
     return created;
+  },
+
+  async submitAppFeedback({ rating, comment, pageContext }) {
+    const cleanRating = Number(rating);
+    if (!Number.isInteger(cleanRating) || cleanRating < 1 || cleanRating > 5) {
+      throw new Error('Please choose a rating between 1 and 5.');
+    }
+    const cleanComment = (comment || '').trim();
+    if (cleanComment.length > 500) {
+      throw new Error('Comment must be 500 characters or less.');
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error('You appear to be offline. Please reconnect to send feedback.');
+    }
+
+    const clientTokenHash = await Utils.getClientTokenHash();
+    const payload = {
+      rating: cleanRating,
+      comment: cleanComment || null,
+      page_context: (pageContext || 'home').slice(0, 80),
+      client_token_hash: clientTokenHash
+    };
+
+    if (activeMode() === 'supabase') {
+      const { error } = await supabase.from('app_feedback').insert([payload]);
+      if (error) throw new Error(error.message || 'Could not submit feedback.');
+      return true;
+    }
+
+    ensureDemoSeeded();
+    const list = readDemoStore(DEMO_KEYS.FEEDBACK, []);
+    const tenMinsAgo = Date.now() - 10 * 60 * 1000;
+    const recent = list.find(
+      f => f.client_token_hash === clientTokenHash && new Date(f.created_at).getTime() >= tenMinsAgo
+    );
+    if (recent) {
+      throw new Error('Feedback already received recently. Please wait 10 minutes before submitting again.');
+    }
+    list.push({
+      id: `FB-${Date.now()}`,
+      ...payload,
+      created_at: new Date().toISOString()
+    });
+    writeDemoStore(DEMO_KEYS.FEEDBACK, list);
+    return true;
   },
 
   // --------------------------------------------------------------------------
@@ -340,13 +661,13 @@ export const DataService = {
       authenticated: demoActive,
       isAdmin: demoActive,
       mode: 'demo',
-      email: demoActive ? 'demo-reviewer@local-simulation' : null
+      email: demoActive ? 'Local Administrator' : null
     };
   },
 
   async signInAdmin(email, password) {
     if (activeMode() !== 'supabase') {
-      throw new Error('Live Supabase Auth is unavailable in Sample Demo Mode.');
+      throw new Error('Live authentication is unavailable offline.');
     }
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) throw new Error(error.message || 'Authentication failed.');
@@ -366,7 +687,7 @@ export const DataService = {
 
   enterDemoAdmin() {
     if (activeMode() === 'supabase') {
-      throw new Error('Demo admin bypass is disabled when connected to Supabase.');
+      throw new Error('Local admin mode is disabled when connected to Supabase.');
     }
     window.sessionStorage.setItem(DEMO_KEYS.ADMIN_SESSION, '1');
   },
@@ -380,15 +701,16 @@ export const DataService = {
   },
 
   // --------------------------------------------------------------------------
-  // ADMIN CRUD OPERATIONS (Protected by Supabase RLS in live mode)
+  // ADMIN CRUD OPERATIONS (Protected by Supabase RLS)
   // --------------------------------------------------------------------------
   async fetchAdminDashboardData() {
     if (activeMode() === 'supabase') {
-      const [facRes, revRes, cmpRes, prtRes] = await Promise.all([
+      const [facRes, revRes, cmpRes, prtRes, fbRes] = await Promise.all([
         supabase.from('facilities').select('*').order('created_at', { ascending: false }),
         supabase.from('reviews').select('*').order('created_at', { ascending: false }),
         supabase.from('complaints').select('*').order('created_at', { ascending: false }),
-        supabase.from('partner_registrations').select('*').order('created_at', { ascending: false })
+        supabase.from('partner_registrations').select('*').order('created_at', { ascending: false }),
+        supabase.from('app_feedback').select('id, rating, comment, page_context, created_at').order('created_at', { ascending: false })
       ]);
 
       const err = facRes.error || revRes.error || cmpRes.error || prtRes.error;
@@ -401,7 +723,8 @@ export const DataService = {
         facilities,
         reviews: (revRes.data || []).map(r => ({ ...r, facility_name: facMap.get(r.facility_id) || 'Facility' })),
         complaints: (cmpRes.data || []).map(c => ({ ...c, facility_name: facMap.get(c.facility_id) || 'Facility' })),
-        partners: prtRes.data || []
+        partners: prtRes.data || [],
+        feedback: fbRes.error ? [] : fbRes.data || []
       };
     }
 
@@ -417,12 +740,14 @@ export const DataService = {
       facility_name: c.facility_name || facMap.get(c.facility_id) || 'Facility'
     }));
     const partners = readDemoStore(DEMO_KEYS.PARTNERS, SAMPLE_PARTNER_REGISTRATIONS);
+    const feedback = readDemoStore(DEMO_KEYS.FEEDBACK, []);
 
     return {
       facilities,
       reviews: [...reviews].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '')),
       complaints: [...complaints].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '')),
-      partners: [...partners].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
+      partners: [...partners].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '')),
+      feedback: [...feedback].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
     };
   },
 
@@ -454,6 +779,14 @@ export const DataService = {
     return facilities[idx];
   },
 
+  async clearRepeatedComplaintWarning(facilityId) {
+    return this.updateFacility(facilityId, {
+      repeated_complaint_warning: false,
+      recent_complaint_count: 0,
+      verification_status: 'Verified'
+    });
+  },
+
   async updateComplaintStatus(complaintId, status) {
     if (activeMode() === 'supabase') {
       const { data, error } = await supabase
@@ -472,6 +805,7 @@ export const DataService = {
     target.complaint_status = status;
     target.updated_at = new Date().toISOString();
     writeDemoStore(DEMO_KEYS.COMPLAINTS, complaints);
+    recalcDemoComplaintWarning(target.facility_id);
     return target;
   },
 
@@ -508,8 +842,19 @@ export const DataService = {
     }
 
     const reviews = readDemoStore(DEMO_KEYS.REVIEWS, SAMPLE_REVIEWS);
-    const filtered = reviews.filter(r => r.id !== reviewId);
-    writeDemoStore(DEMO_KEYS.REVIEWS, filtered);
+    writeDemoStore(DEMO_KEYS.REVIEWS, reviews.filter(r => r.id !== reviewId));
+    return true;
+  },
+
+  async deleteAppFeedback(feedbackId) {
+    if (activeMode() === 'supabase') {
+      const { error } = await supabase.from('app_feedback').delete().eq('id', feedbackId);
+      if (error) throw new Error(error.message || 'Failed to delete feedback.');
+      return true;
+    }
+
+    const list = readDemoStore(DEMO_KEYS.FEEDBACK, []);
+    writeDemoStore(DEMO_KEYS.FEEDBACK, list.filter(f => f.id !== feedbackId));
     return true;
   },
 
@@ -577,7 +922,6 @@ export const DataService = {
         address: reg.address,
         latitude: 12.935,
         longitude: 77.61,
-        distanceKm: 1.5,
         opening_hours: reg.opening_hours,
         availability_status: 'Open',
         verification_status: 'Verified',
@@ -586,8 +930,7 @@ export const DataService = {
         womens_facility: reg.womens_facility,
         accessibility_information: reg.accessibility_information,
         access_conditions: reg.access_conditions,
-        last_verified_at: new Date().toISOString(),
-        is_sample: false
+        last_verified_at: new Date().toISOString()
       });
       writeDemoStore(DEMO_KEYS.FACILITIES, facilities);
       reg.facility_id = newFacId;
@@ -597,15 +940,5 @@ export const DataService = {
     reg.updated_at = new Date().toISOString();
     writeDemoStore(DEMO_KEYS.PARTNERS, partners);
     return reg;
-  },
-
-  resetDemoData() {
-    if (activeMode() === 'supabase') {
-      throw new Error('Reset Demo Data cannot run while connected to a live Supabase database.');
-    }
-    writeDemoStore(DEMO_KEYS.FACILITIES, clone(SAMPLE_FACILITIES));
-    writeDemoStore(DEMO_KEYS.REVIEWS, clone(SAMPLE_REVIEWS));
-    writeDemoStore(DEMO_KEYS.COMPLAINTS, clone(SAMPLE_COMPLAINTS));
-    writeDemoStore(DEMO_KEYS.PARTNERS, clone(SAMPLE_PARTNER_REGISTRATIONS));
   }
 };
